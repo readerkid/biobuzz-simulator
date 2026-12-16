@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIOBUZZ Simulator</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="masthead">
+  <a class="brand" href="/" aria-label="BIOBUZZ Simulator home"><span class="mark" aria-hidden="true">⬢</span> BIOBUZZ <span class="brand-muted">/ SIMULATOR</span></a>
+  <span class="season">FIRST Tech Challenge <span>2026–27</span></span>
+</header>
+<main>
+  <section class="intro">
+    <div><div class="kicker">AUTONOMOUS WORKBENCH</div><h1>Test your autonomous.</h1><p>Run a Java OpMode against a simulated BIOBUZZ field.</p></div>
+    <button class="primary" id="run" disabled><span aria-hidden="true">▶</span> Run autonomous</button>
+  </section>
+  <div class="layout">
+    <section class="panel field-panel" aria-labelledby="field-title">
+      <div class="panel-head"><div><h2 id="field-title">Field replay</h2><div class="muted">Inches · +X right · +Y up</div></div><span class="status" id="run-status" role="status">READY</span></div>
+      <div class="field-wrap">
+        <div class="view-bar">
+          <div class="segmented" role="group" aria-label="Field view">
+            <button type="button" id="view-3d" aria-pressed="true">3D height view</button>
+            <button type="button" id="view-top" aria-pressed="false">Overhead</button>
+          </div>
+          <button type="button" id="reset-view">Reset view</button>
+        </div>
+        <canvas id="field3d" width="900" height="640" tabindex="0" aria-label="3D BioBuzz field replay with 3D robot, ball heights, and tilted pentagon hive cells. Drag or use arrow keys to orbit; scroll or plus and minus keys to zoom; double-click or 0 to reset."></canvas>
+        <canvas id="field" width="820" height="650" aria-label="Overhead BioBuzz field with robot and game-piece positions" hidden></canvas>
+        <p class="view-hint" id="view-hint">Drag or use arrow keys to orbit · scroll or use + / − to zoom · double-click or press 0 to reset. Pentagon hive cells tilt about 29°; balls show height in inches, and badges mark IN, OVER, UNDER, or MISS at the active opening.</p>
+      </div>
+      <div class="legend"><span><i class="yellow"></i>Pollen</span><span><i class="coral"></i>Nectar</span><span><i class="mint"></i>Robot path</span><span><i class="lavender"></i>Hive target</span></div>
+      <div class="transport">
+        <button id="play" aria-label="Play replay" disabled>▶</button>
+        <output id="time">00.0 s</output>
+        <input type="range" id="timeline" min="0" max="300" value="0" aria-label="Replay time" disabled>
+        <span id="duration-label">158.0 s</span>
+        <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value=".5">0.5×</option></select>
+      </div>
+    </section>
+    <aside class="tools">
+      <section class="panel setup-panel" aria-labelledby="setup-title">
+        <div class="panel-head"><div><h2 id="setup-title">Run setup</h2><div class="muted">Java OpMode</div></div></div>
+        <div class="panel-body">
+          <label for="opmode">Autonomous OpMode</label>
+          <select id="opmode" disabled><option value="">Looking for TeamCode…</option></select>
+          <div class="file-row"><label class="file-button" for="code">Import Java</label><input id="code" type="file" accept=".java" multiple><button id="use-team" hidden>Use TeamCode</button><button id="refresh-team">Refresh TeamCode</button></div>
+          <p class="hint" id="code-hint">Select an @Autonomous class from TeamCode, or import Java sources and helpers you trust. They run on this computer.</p>
+          <div class="setup-grid">
+            <label>Alliance<select id="alliance"><option value="red">Red</option><option value="blue">Blue</option></select></label>
+            <label>Start preset<select id="preset"><option value="opmode" id="preset-opmode" hidden>OpMode start</option><option value="side">Side wall</option><option value="end">End wall</option><option value="custom">Custom</option></select></label>
+          </div>
+          <div class="setup-grid three">
+            <label>X (in)<input id="x" type="number" step="any" required min="0" max="144" value="9"></label>
+            <label>Y (in)<input id="y" type="number" step="any" required min="0" max="144" value="72"></label>
+            <label>Heading (°)<input id="heading" type="number" step="any" required min="-360" max="360" value="0"></label>
+          </div>
+          <p class="hint" id="opmode-setup" hidden></p>
+          <p class="hint start-warning" id="start-warning" role="alert" hidden></p>
+          <details id="hardware">
+            <summary>Hardware configuration</summary>
+            <p class="hint">Match these names to your hardwareMap calls. Reverse a wheel’s mounting sign if your OpMode reverses that motor.</p>
+            <div id="device-names"></div>
+            <div class="setup-grid">
+              <label>Intake mounting sign<select id="intake-polarity"><option value="1">+</option><option value="-1">−</option></select></label>
+              <label>Feed servo opens at<select id="feeder-position"><option value="high">High position</option><option value="low">Low position</option></select></label>
+              <label>Limelight target<select id="pollen-portrait"><option value="hive">Hive tags</option><option value="pollen">Pollen in portrait (pipeline 0)</option></select></label>
+            </div>
+            <div class="setup-grid">
+              <label>Width (in)<input id="width" type="number" step="any" required min="8" max="24" value="18"></label>
+              <label>Length (in)<input id="length" type="number" step="any" required min="8" max="24" value="18"></label>
+            </div>
+          </details>
+        </div>
+      </section>
+      <section class="panel robot-panel" aria-labelledby="robot-title">
+        <div class="panel-head"><div><h2 id="robot-title">Robot model</h2><div class="muted" id="model-name">Generic mecanum</div></div><label class="file-button" for="cad">Import CAD</label><input id="cad" type="file" accept=".stl,.obj,.glb"></div>
+        <div class="robot-stage"><canvas id="robot" width="640" height="355" aria-label="Robot model and mechanism motion"></canvas></div>
+        <div class="panel-body model-controls">
+          <label for="orbit">Rotate model <input id="orbit" type="range" min="-180" max="180" value="25"></label>
+          <div id="cad-info" class="hint" role="status">STL, OBJ or GLB · Import an exported mesh.</div>
+          <details id="mapping" hidden>
+            <summary>Assign moving parts</summary>
+            <div id="parts"></div>
+          </details>
+          <div class="file-row">
+            <button id="default-robot" hidden>Use Main Robot</button>
+            <button id="generic" hidden>Use generic robot</button>
+          </div>
+        </div>
+      </section>
+    </aside>
+    <section class="panel results" aria-labelledby="results-title">
+      <div class="panel-head"><div><h2 id="results-title">Run results</h2><div class="muted">Approximate full-match scoring and telemetry</div></div></div>
+      <div class="score-grid">
+        <div><span>MATCH SCORE</span><strong id="score">—</strong></div>
+        <div><span>AUTO</span><strong id="auto">—</strong></div>
+        <div><span>TELEOP</span><strong id="teleop">—</strong></div>
+        <div><span>HIVE TIPS</span><strong id="hive">—</strong></div>
+      </div>
+      <div class="score-grid five">
+        <div><span>LEAVE</span><strong id="leave">—</strong></div>
+        <div><span>PARK</span><strong id="park">—</strong></div>
+        <div><span>FLOWER</span><strong id="flower">—</strong></div>
+        <div><span>GARDEN</span><strong id="garden">—</strong></div>
+        <div><span>CELL</span><strong id="cell">—</strong></div>
+      </div>
+      <div class="readouts"><span id="breakdown">Score breakdown —</span></div>
+      <div class="readouts"><span id="pose">Pose —</span><span id="cargo">Cargo —</span><span id="hood">Hood —</span><span id="camera">Limelight —</span></div>
+      <pre id="log" aria-label="Run log" tabindex="0">Run an OpMode to see telemetry, field events and Java diagnostics.</pre>
+    </section>
+  </div>
+</main>
+</body>
+</html>
