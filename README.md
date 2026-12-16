@@ -139,8 +139,8 @@ elapsed time. Iterative OpModes receive `init`, one `init_loop`,
 | Role | Hardware name | Simulator behavior |
 | --- | --- | --- |
 | Mecanum drive | `frontLeft`, `frontRight`, `backLeft`, `backRight` | Four motors, an 18 × 18 in footprint, a nominal 60 in/s forward speed |
-| Front rubber-band intake | `intake` | Positive power collects into a four-piece FIFO, negative power ejects |
-| Under-shooter | `shooter` | Actual encoder ticks/s (capped at 2300) sets exit speed: 224.4 in/s at full speed, 60° pollen / 57° nectar |
+| Front rubber-band intake | `intake` | Positive power collects into a four-piece FIFO at the CAD roller mouth, negative power ejects in front of the roller |
+| Under-shooter | `shooter` | Actual encoder ticks/s (capped at 2300) sets exit speed: 228.3 in/s at full speed, 60° pollen / 57° nectar; fires from the CAD flywheel mouth when the feeder is open and the intake feeds |
 | Feed gate | `feeder` | Assumed servo, physical position above 0.55 feeds while held open |
 | Turret | `turret` | Servo positions 0, 0.5 and 1 correspond to −90°, forward and +90° |
 | Hood | `hood` | Physical servo positions below 0.5 select pollen and positions at or above 0.5 select nectar |
@@ -182,6 +182,17 @@ joint geometry and actuator wiring are supplied by the generic
 simulation assumptions.
 
 ## What the run models
+
+The mechanism model uses the Main Robot CAD (`main-robot.glb`). The front
+intake roller is centered 6.62 in forward of the robot center with its
+12.3 in wide mouth at 8.07 in forward. Running the intake motor also
+drives the transfer; a shot feeds only while intake is powered forward,
+the shooter is spinning, and the feeder/blocker is open. Collected floor
+pieces and aligned flower-bottom pollen enter the four-piece FIFO at that
+front roller. The turret pivots at 3.02 in behind the robot center, and
+the flywheel mouth is 11.72 in high; the ball origin follows the turret
+rotation about that CAD pivot, and the replay muzzle marker uses the same
+CAD-derived launch point.
 
 The field models a nominal 144 in square with tape positions from the
 official field CAD: red loading zone x 0–12, y 96–119 in; blue loading
@@ -310,14 +321,23 @@ Scoring details and approximations:
 - Shooter launch speed follows the shooter motor's actual encoder
   velocity, capped at the TeamCode measured saturation of 2300 ticks/s
   (`TuningFlywheelControl.FULL_SPEED_TICKS_PER_SECOND`). Full-speed exit
-  speed is 224.4 in/s with fixed 60° pollen and 57° nectar elevation, so
-  the default `PedroPollenShootAndPark` shot crosses the active opening
-  center height (57.302 in) instead of overshooting. The TeamCode tuning
-  table (61/63/68% at 35/41/50 in) is relative and does not define an
-  absolute exit speed or hood angle; fitting it literally to the upward
-  opening implies about 75° and 330 in/s and makes the default 97%-of-
-  motor-max command overshoot. No air drag or hood angle calibration is
-  modeled.
+  speed is 228.3 in/s with fixed 60° pollen and 57° nectar elevation. The
+  launch origin is the ball center at the Main Robot CAD flywheel mouth
+  (flywheel center 0.96 in behind and 11.72 in above robot center, plus
+  flywheel and piece radii), rotated around the CAD turret pivot, so the
+  default `PedroPollenShootAndPark` shot crosses the active opening center
+  height (57.302 in) instead of overshooting. The TeamCode tuning table
+  (61/63/68% at 35/41/50 in) is relative and does not define an absolute
+  exit speed or hood angle; fitting it literally to the upward opening
+  implies about 75° and 330 in/s and makes the default 97%-of-motor-max
+  command overshoot. No air drag or hood angle calibration is modeled.
+- The intake capture volume is the CAD front roller cylinder plus piece
+  radius, capped at its 12.3 in width; it does not reach past the roller.
+  Flower-bottom retrieval uses the same front intake alignment and the
+  robot-to-flower contact distance. The transfer, feed blocker and flywheel
+  are abstracted as a FIFO: individual transfer timing is not simulated,
+  but feeding requires forward intake power, an open blocker and shooter
+  speed above the firing threshold.
 - Drive traction, shot trajectories, hive tipping, cell spill placement,
   piece stacking and the Limelight view use approximations. A tip is
   applied at the threshold instead of simulating swing and damper

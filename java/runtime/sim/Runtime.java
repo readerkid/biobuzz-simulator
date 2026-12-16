@@ -24,12 +24,12 @@ public final class Runtime {
     // (TuningFlywheelControl.FULL_SPEED_TICKS_PER_SECOND = 2300).
     private static final double SHOOTER_FULL_SPEED_TICKS_PER_SECOND = 2300.0;
     // Full-speed launch speed set so the default OpMode shot at measured
-    // saturation crosses the upward CELL center height (57.302 in) from its
-    // start pose. The TeamCode distance/speed trials are relative and do not
-    // define an absolute exit speed or launch angle; fitting them literally to
-    // the upward opening gives about 75 deg / 330 in/s and makes the default
-    // 97%-of-motor-max command overshoot.
-    private static final double SHOOTER_FULL_EXIT_SPEED = 224.4;
+    // saturation crosses the upward CELL center height (57.302 in) from the
+    // CAD launcher mouth. The TeamCode distance/speed trials are relative and
+    // do not define an absolute exit speed or launch angle; fitting them
+    // literally to the upward opening gives about 75 deg / 330 in/s and makes
+    // the default 97%-of-motor-max command overshoot.
+    private static final double SHOOTER_FULL_EXIT_SPEED = 228.3;
     private static final double POLLEN_LAUNCH_DEGREES = 60.0;
     private static final double NECTAR_LAUNCH_DEGREES = 57.0;
     private static final int AUTO_TICKS = 1500;
@@ -660,13 +660,17 @@ public final class Runtime {
                 && (!pollenPortrait || ticks >= intakeColorUntil + 4)
                 && !collectFromFlower()) collect();
         if (intake < -0.1 && !cargo.isEmpty() && cooldown <= 0) {
-            ground.add(new Piece(clamp(x + Math.cos(yaw) * (length / 2 + 4), 2, FIELD - 2),
-                    clamp(y + Math.sin(yaw) * (length / 2 + 4), 2, FIELD - 2), cargo.remove(0)));
+            double[] eject = RobotGeometry.intakeEjectPoint(x, y, yaw);
+            ground.add(new Piece(clamp(eject[0], 2, FIELD - 2), clamp(eject[1], 2, FIELD - 2),
+                    cargo.remove(0)));
             cooldown = 0.25;
         }
         double feederPosition = servo(8, feederOpensLow ? 1 : 0);
         feederOpen = feederOpensLow ? feederPosition < 0.1 : feederPosition > 0.55;
-        if (powered && shooter > 0.32 && cooldown <= 0 && feederOpen && !cargo.isEmpty()) fire();
+        // The intake motor drives the transfer and pushes preloaded or collected
+        // pieces past the open blocker into the flywheel.
+        if (powered && shooter > 0.32 && intake > 0.1 && cooldown <= 0
+                && feederOpen && !cargo.isEmpty()) fire();
         cooldown -= DT;
         updateProjectiles();
         ticks++;
@@ -697,7 +701,9 @@ public final class Runtime {
             double dy = flower.y - y;
             double along = dx * cos + dy * sin;
             double side = -dx * sin + dy * cos;
-            if (along < length / 2 - 4 || along > length / 2 + 5 || Math.abs(side) > width / 2) {
+            if (along < RobotGeometry.INTAKE_FORWARD
+                    || along > length / 2 + FLOWER_STRUCTURE_RADIUS + 0.75
+                    || Math.abs(side - RobotGeometry.INTAKE_LEFT) > RobotGeometry.INTAKE_HALF_WIDTH) {
                 continue;
             }
             if (flower.contents.isEmpty()) return false;
@@ -723,12 +729,8 @@ public final class Runtime {
     private void collect() {
         for (Iterator<Piece> iter = ground.iterator(); iter.hasNext();) {
             Piece piece = iter.next();
-            double dx = piece.x - x;
-            double dy = piece.y - y;
-            double along = dx * Math.cos(yaw) + dy * Math.sin(yaw);
-            double side = -dx * Math.sin(yaw) + dy * Math.cos(yaw);
-            if (along >= length / 2 - 4 && along <= length / 2 + 5
-                    && Math.abs(side) <= width / 2) {
+            if (RobotGeometry.inIntakeMouth(x, y, yaw, piece.x, piece.y,
+                    pieceRadius(piece.kind))) {
                 if (piece.kind != 0 && flowerAt(piece.x, piece.y, FLOWER_STRUCTURE_RADIUS) != null) {
                     if (ticks > lastG418LogTick + 50) {
                         log("G418: robot may not remove NECTAR from the bottom of a FLOWER");
@@ -758,8 +760,9 @@ public final class Runtime {
         double speed = SHOOTER_FULL_EXIT_SPEED * shooter;
         double elevation = Math.toRadians(hood >= 0.5
                 ? NECTAR_LAUNCH_DEGREES : POLLEN_LAUNCH_DEGREES);
-        Piece piece = new Piece(x + Math.cos(angle) * 5, y + Math.sin(angle) * 5, kind);
-        piece.height = 13;
+        double[] mouth = RobotGeometry.launchPoint(x, y, yaw, turret, pieceRadius(kind));
+        Piece piece = new Piece(mouth[0], mouth[1], kind);
+        piece.height = mouth[2];
         piece.vx = Math.cos(angle) * speed * Math.cos(elevation);
         piece.vy = Math.sin(angle) * speed * Math.cos(elevation);
         piece.vz = speed * Math.sin(elevation);
@@ -950,15 +953,19 @@ public final class Runtime {
 
     private void capture() {
         if (!frames.isEmpty()) frames.append(',');
+        double[] mouth = RobotGeometry.launchPoint(x, y, yaw, turret,
+                hood >= 0.5 ? NECTAR_RADIUS : POLLEN_RADIUS);
         frames.append(String.format(java.util.Locale.ROOT,
                 "{\"t\":%.2f,\"phase\":\"%s\",\"x\":%.3f,\"y\":%.3f,\"yaw\":%.4f,\"turret\":%.4f,"
                 + "\"hood\":%.3f,\"intake\":%.3f,\"shooter\":%.3f,\"shooterVelocity\":%.1f,"
-                + "\"launchAngle\":%.1f,\"wheelAngle\":%.4f,\"wheelAngles\":[%.4f,%.4f,%.4f,%.4f],"
+                + "\"launchAngle\":%.1f,\"launchX\":%.3f,\"launchY\":%.3f,\"launchZ\":%.3f,"
+                + "\"wheelAngle\":%.4f,\"wheelAngles\":[%.4f,%.4f,%.4f,%.4f],"
                 + "\"intakeAngle\":%.4f,\"shooterAngle\":%.4f,\"feederOpen\":%b,"
                 + "\"hive\":%d,\"cellPollen\":%d,\"cellNectar\":%d,\"tips\":%d,"
                 + "\"cargo\":%s,\"pieces\":[",
                 seconds(), phase(), x, y, yaw, turret, hood, intake, shooter, shooterVelocity,
                 hood >= 0.5 ? NECTAR_LAUNCH_DEGREES : POLLEN_LAUNCH_DEGREES,
+                mouth[0], mouth[1], mouth[2],
                 wheelAngle, frontLeftAngle, frontRightAngle, backLeftAngle, backRightAngle, intakeAngle,
                 shooterAngle, feederOpen, cellPollen + cellNectar, cellPollen, cellNectar, tips, cargo));
         boolean first = true;

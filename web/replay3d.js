@@ -663,15 +663,18 @@ function drawRobot(context, project, depth, frame, width, length, robotHeight, r
       context.stroke();
     }
   }
-  const shotX = x + Math.cos(shooterAngle) * 5;
-  const shotY = y + Math.sin(shooterAngle) * 5;
+  const shotX = Number.isFinite(frame.launchX)
+    ? frame.launchX : x + Math.cos(shooterAngle) * 1.9;
+  const shotY = Number.isFinite(frame.launchY)
+    ? frame.launchY : y + Math.sin(shooterAngle) * 1.9;
+  const shotZ = Number.isFinite(frame.launchZ) ? frame.launchZ : 11.7;
   const elevation = (Number.isFinite(frame.launchAngle)
     ? frame.launchAngle : (frame.hood >= .5 ? 57 : 60)) * Math.PI / 180;
-  segment(context, project, [x, y, 8.2], [shotX, shotY, 13], shooterColor, 2.1);
-  segment(context, project, [shotX, shotY, 13], [
+  segment(context, project, [x, y, 9.3], [shotX, shotY, shotZ], shooterColor, 2.1);
+  segment(context, project, [shotX, shotY, shotZ], [
     shotX + Math.cos(shooterAngle) * Math.cos(elevation) * 7,
     shotY + Math.sin(shooterAngle) * Math.cos(elevation) * 7,
-    13 + Math.sin(elevation) * 7,
+    shotZ + Math.sin(elevation) * 7,
   ], shooterColor, 2.1);
 }
 
