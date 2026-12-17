@@ -3,6 +3,7 @@
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import math
 import os
@@ -338,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+                         "default-src 'self'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(content)
 
@@ -347,7 +348,34 @@ class Handler(BaseHTTPRequestHandler):
 
     def allowed_host(self):
         port = self.server.server_port
-        return self.headers.get("Host") in {f"127.0.0.1:{port}", f"localhost:{port}"}
+        host = self.headers.get("Host", "").lower()
+        if host in {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}",
+                    "127.0.0.1", "localhost", "[::1]"}:
+            return True
+        hostname = host.split(":", 1)[0]
+        if any(hostname.endswith(suffix) for suffix in (
+                ".agent37.app", ".freebuff.site", ".style.dev")):
+            return True
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            return False
+        return address.is_private or address.is_loopback
+
+    def allowed_origin(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return False
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            return False
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return False
+        if parsed.netloc.lower() == self.headers.get("Host", "").lower():
+            return True
+        return any(parsed.hostname.lower().endswith(suffix) for suffix in (
+            ".agent37.app", ".freebuff.site", ".style.dev"))
 
     def do_GET(self):
         if not self.allowed_host():
@@ -376,7 +404,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/api/run":
             self.reply_json(404, {"error": "Page not found."})
             return
-        if (not self.allowed_host() or self.headers.get("Origin") != f"http://{self.headers['Host']}"
+        if (not self.allowed_host() or not self.allowed_origin()
                 or not secrets.compare_digest(self.headers.get("X-Simulator-Session", ""), SESSION)):
             self.reply_json(403, {"error": "Open the simulator from its local page."})
             return
@@ -397,7 +425,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=3000)
     parser.add_argument("--jdk", type=Path, help="path to a JDK installation")
     parser.add_argument("--team-project", type=Path, default=DEFAULT_TEAM_PROJECT,
                         help="project root containing TeamCode/src/main/java "
@@ -419,10 +448,10 @@ def main():
         os.environ["PATH"] = str((Path(java_home).expanduser() / "bin").resolve()) + os.pathsep + os.environ.get("PATH", "")
     if not all(shutil.which(command) for command in ("java", "javac")):
         parser.exit(1, "Set JAVA_HOME or use --jdk with a JDK 17+ installation.\n")
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.team = team
         server.artifacts = artifacts
-        print(f"BIOBUZZ simulator: http://127.0.0.1:{server.server_port}", flush=True)
+        print(f"BIOBUZZ simulator: http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
