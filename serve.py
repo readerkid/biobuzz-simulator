@@ -19,9 +19,11 @@ from zipfile import BadZipFile, ZipFile
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 TEAM_SOURCE = Path("TeamCode/src/main/java")
+DEFAULT_TEAM_PROJECT = ROOT if (ROOT / TEAM_SOURCE).is_dir() else ROOT.parent
 ADAPTERS = ROOT / "java" / "adapters"
 SDK = ROOT / "java" / "sdk"
 RUNTIME = ROOT / "java" / "runtime"
+BUNDLED_LIBRARIES = ROOT / "vendor" / "java-libs"
 MAX_REQUEST = 3_000_000
 SESSION = secrets.token_urlsafe(32)
 STATIC = {
@@ -63,8 +65,16 @@ def desktop_artifacts(project, gradle_home):
     cache = gradle_home / "caches" / "modules-2" / "files-2.1"
 
     def find(group, module, version, extension):
-        directory = cache / group / module / version
-        return next(iter(sorted(directory.glob(f"*/{module}-{version}.{extension}"))), None)
+        filename = f"{module}-{version}.{extension}"
+        for base in (cache, BUNDLED_LIBRARIES):
+            directory = base / group / module / version
+            direct = directory / filename
+            if direct.is_file():
+                return direct
+            match = next(iter(sorted(directory.glob(f"*/{filename}"))), None)
+            if match is not None:
+                return match
+        return None
 
     kotlin_group = "org.jetbrains.kotlin"
     # Rev Hub declares Kotlin 2.3.21. The Android build on this machine
@@ -78,10 +88,16 @@ def desktop_artifacts(project, gradle_home):
     ):
         path = find(group, module, version, extension)
         if path is None:
-            raise ValueError(f"Missing Gradle artifact {group}:{module}:{version} in {cache}.")
+            raise ValueError(
+                f"Missing Java library {group}:{module}:{version}. "
+                f"Checked the Gradle cache ({cache}) and bundled libraries ({BUNDLED_LIBRARIES})."
+            )
         artifacts.append(path)
     if kotlin is None:
-        raise ValueError(f"Missing Kotlin standard library 2.3.21 or 2.4.10 in {cache}.")
+        raise ValueError(
+            "Missing Kotlin standard library 2.3.21 or 2.4.10. "
+            f"Checked the Gradle cache ({cache}) and bundled libraries ({BUNDLED_LIBRARIES})."
+        )
     return (*artifacts, kotlin)
 
 
@@ -383,11 +399,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--jdk", type=Path, help="path to a JDK installation")
-    parser.add_argument("--team-project", type=Path, default=ROOT.parent,
-                        help="Android FTC project containing the TeamCode module")
+    parser.add_argument("--team-project", type=Path, default=DEFAULT_TEAM_PROJECT,
+                        help="project root containing TeamCode/src/main/java "
+                             "(default: bundled TeamCode or parent directory)")
     parser.add_argument("--gradle-user-home", type=Path,
                         default=os.environ.get("GRADLE_USER_HOME") or Path.home() / ".gradle",
-                        help="Gradle user directory containing cached dependencies")
+                        help="Gradle user directory to check before the bundled libraries")
     args = parser.parse_args()
     project = args.team_project.expanduser().resolve()
     team = project / TEAM_SOURCE

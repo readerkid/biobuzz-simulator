@@ -59,7 +59,7 @@ h2 { font-size: 17px; margin: 0 0 3px; letter-spacing: -.025em; }
 .view-bar > button { padding: 7px 11px; font-size: 12px; }
 .view-hint { margin: 0; padding: 8px 14px 10px; color: var(--subtle); font-size: 12px; line-height: 1.45; border-top: 1px solid var(--line); background: #131d18; }
 #field3d { touch-action: none; cursor: grab; }
-#field3d.dragging { cursor: grabbing; }
+#field3d.dragging, #field3d.panning { cursor: grabbing; }
 canvas { display: block; width: 100%; }
 .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 20px; font-size: 12px; color: var(--subtle); padding: 10px; border-bottom: 1px solid var(--line); }
 .legend span { display: flex; align-items: center; gap: 6px; }

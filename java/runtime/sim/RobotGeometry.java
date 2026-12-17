@@ -5,25 +5,28 @@ final class RobotGeometry {
     // Robot-local axes: +forward, +left, +up. CAD Y-up is converted to this frame.
     static final double TURRET_PIVOT_FORWARD = -3.018; // Turret Stage simPivot
     static final double TURRET_PIVOT_LEFT = 0.180;
-    static final double FLYWHEEL_FORWARD = -0.959; // Shooter Flywheel simPivot
-    static final double FLYWHEEL_LEFT = 0.342;
+    // Shooter Flywheel wheel mesh center (on the tilted axle, offset along the
+    // axle from the CAD simPivot point).
+    static final double FLYWHEEL_FORWARD = -1.021;
+    static final double FLYWHEEL_LEFT = -0.119;
     static final double FLYWHEEL_HEIGHT = 11.724;
     static final double FLYWHEEL_RADIUS = 1.42;
     static final double INTAKE_FORWARD = 6.616; // Intake Roller simPivot
     static final double INTAKE_LEFT = -0.057;
     static final double INTAKE_HEIGHT = 2.847;
     static final double INTAKE_RADIUS = 1.456;
-    static final double INTAKE_HALF_WIDTH = 6.151;
+    // Effective capture width of the compliant front intake, including its side
+    // guides/flexible bands; the CAD roller mesh alone is 12.3 in wide.
+    static final double INTAKE_HALF_WIDTH = 7.6;
     static final double INTAKE_FRONT = 8.072;
 
     private RobotGeometry() {
     }
 
-    /** Ball center where it clears the front of the CAD flywheel and hood. */
+    /** Ball center at the top gap between the CAD flywheel and the hood. */
     static double[] launchPoint(double x, double y, double yaw, double turret,
             double pieceRadius) {
-        double relForward = FLYWHEEL_FORWARD - TURRET_PIVOT_FORWARD
-                + FLYWHEEL_RADIUS + pieceRadius;
+        double relForward = FLYWHEEL_FORWARD - TURRET_PIVOT_FORWARD;
         double relLeft = FLYWHEEL_LEFT - TURRET_PIVOT_LEFT;
         double cosTurret = Math.cos(turret), sinTurret = Math.sin(turret);
         double localForward = TURRET_PIVOT_FORWARD
@@ -34,7 +37,7 @@ final class RobotGeometry {
         return new double[] {
                 x + localForward * cosYaw - localLeft * sinYaw,
                 y + localForward * sinYaw + localLeft * cosYaw,
-                FLYWHEEL_HEIGHT
+                FLYWHEEL_HEIGHT + FLYWHEEL_RADIUS + pieceRadius
         };
     }
 

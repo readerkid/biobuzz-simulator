@@ -23,7 +23,7 @@ public class LLResult {
         this.timestamp = timestamp;
         fiducials = valid && vision[3] >= 0
                 ? Collections.singletonList(new LLResultTypes.FiducialResult(
-                        (int) vision[3], tx, ty, vision[2], timestamp))
+                        (int) vision[3], tx, ty, ta, vision[2], timestamp))
                 : Collections.emptyList();
     }
 

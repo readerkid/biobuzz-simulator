@@ -38,6 +38,7 @@ const HIVE_COLORS = {
 };
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+const finiteOr = (value, fallback) => Number.isFinite(value) ? value : fallback;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [
   a[1] * b[2] - a[2] * b[1],
@@ -103,6 +104,53 @@ function cellPoint(cell, basis, h, k, nOffset = 0) {
   ];
 }
 
+const HIVE_PIVOT = {
+  blue: { y: 72, z: 43.95 },
+  red: { y: 72, z: 43.95 },
+};
+
+function rotateCell(cell, angle, pivot) {
+  if (!angle) return cell;
+  const cosine = Math.cos(angle), sine = Math.sin(angle);
+  const dy = cell.y - pivot.y, dz = cell.z - pivot.z;
+  const ny = cell.normal[1], nz = cell.normal[2];
+  return {
+    ...cell,
+    y: pivot.y + dy * cosine - dz * sine,
+    z: pivot.z + dy * sine + dz * cosine,
+    normal: [cell.normal[0], ny * cosine - nz * sine, ny * sine + nz * cosine],
+  };
+}
+
+function hiveSwingAngle(frame, alliance) {
+  if (Number.isFinite(frame?.hiveSwing)) return frame.hiveSwing;
+  const flipped = ((frame?.tips ?? 0) % 2) === 1;
+  return flipped ? (alliance === 'red' ? Math.PI / 3 : -Math.PI / 3) : 0;
+}
+
+function rotatedHiveCells(alliance, angle) {
+  const pivot = HIVE_PIVOT[alliance] ?? HIVE_PIVOT.blue;
+  return HIVE_CELLS[alliance].map((cell) => rotateCell(cell, angle, pivot));
+}
+
+function hiveActiveIndex(frame) {
+  return ((frame?.tips ?? 0) % 2) === 1 ? 1 : 0;
+}
+
+function frameOpening(supplied, alliance, frame) {
+  const profile = openingFromOptions(supplied, alliance);
+  const cells = rotatedHiveCells(alliance, hiveSwingAngle(frame, alliance));
+  const activeCell = cells[hiveActiveIndex(frame)] ?? cells[0];
+  const basis = cellBasis(activeCell);
+  return {
+    ...profile,
+    center: [activeCell.x, activeCell.y, activeCell.z],
+    normal: basis.normal,
+    up: basis.up,
+    height: activeCell.z,
+  };
+}
+
 function openingProfile(profile = CELL_PROFILE) {
   return [
     [-profile.halfWidth, profile.bottom],
@@ -151,14 +199,23 @@ function makeCamera(view, canvas, opening) {
   const look = direction.map((value) => -value);
   const right = normalize(cross(look, [0, 0, 1]));
   const up = cross(right, look);
-  const target = [72, 72, 24];
+  // Fit the whole field around a fixed reference center. Panning moves the
+  // camera target in world space, so orbit and zoom stay centered on the
+  // panned area while the fit scale stays stable.
+  const fitTarget = [72, 72, 24];
+  const pan = [finiteOr(view.panX, 0), finiteOr(view.panY, 0), finiteOr(view.panZ, 0)];
+  const target = [fitTarget[0] + pan[0], fitTarget[1] + pan[1], fitTarget[2] + pan[2]];
+  const toFitView = (point) => {
+    const delta = [point[0] - fitTarget[0], point[1] - fitTarget[1], point[2] - fitTarget[2]];
+    return [dot(delta, right), dot(delta, up), dot(delta, look)];
+  };
   const toView = (point) => {
     const delta = [point[0] - target[0], point[1] - target[1], point[2] - target[2]];
     return [dot(delta, right), dot(delta, up), dot(delta, look)];
   };
   let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
   const include = (point) => {
-    const [u, v] = toView(point);
+    const [u, v] = toFitView(point);
     minU = Math.min(minU, u); maxU = Math.max(maxU, u);
     minV = Math.min(minV, v); maxV = Math.max(maxV, v);
   };
@@ -194,6 +251,21 @@ function makeCamera(view, canvas, opening) {
   };
   const depth = (point) => toView(point)[2];
   return { project, depth, scale, azimuth, elevation, right, up, look };
+}
+
+/** Shift the 3D camera target so a screen drag pans the scene with the pointer. */
+export function panReplay3D(view, dx, dy, canvas, opening, alliance) {
+  const activeAlliance = alliance === 'red' ? 'red' : 'blue';
+  const camera = makeCamera(view, canvas, openingFromOptions(opening, activeAlliance));
+  if (!Number.isFinite(camera.scale) || camera.scale <= 0) return;
+  const moveRight = -dx / camera.scale;
+  const moveUp = dy / camera.scale;
+  const nextX = 72 + finiteOr(view.panX, 0) + camera.right[0] * moveRight + camera.up[0] * moveUp;
+  const nextY = 72 + finiteOr(view.panY, 0) + camera.right[1] * moveRight + camera.up[1] * moveUp;
+  const nextZ = 24 + finiteOr(view.panZ, 0) + camera.right[2] * moveRight + camera.up[2] * moveUp;
+  view.panX = clamp(nextX, 0, 144) - 72;
+  view.panY = clamp(nextY, 0, 144) - 72;
+  view.panZ = clamp(nextZ, 0, 82) - 24;
 }
 
 function groundPolygon(context, project, points, fill, stroke, width = 1) {
@@ -352,13 +424,14 @@ function drawHives(context, project, depth, frame, settings, opening, scale) {
   const cellInfo = [];
   for (const alliance of ['red', 'blue']) {
     const palette = HIVE_COLORS[alliance];
-    for (const cell of HIVE_CELLS[alliance]) {
-      const active = cell.up && alliance === activeAlliance;
-      const geometry = active ? {
-        ...cell,
-        x: opening.center[0], y: opening.center[1], z: opening.center[2],
-        normal: opening.normal,
-      } : cell;
+    const swing = alliance === activeAlliance ? hiveSwingAngle(frame, alliance) : 0;
+    const cells = rotatedHiveCells(alliance, swing);
+    const activeIndex = hiveActiveIndex(frame);
+    for (let index = 0; index < cells.length; index++) {
+      const cell = cells[index];
+      const up = alliance === activeAlliance ? index === activeIndex : Boolean(cell.up);
+      const active = alliance === activeAlliance && up;
+      const geometry = cell;
       const profileSpec = active ? opening : CELL_PROFILE;
       const basis = cellBasis(geometry);
       const profile = openingProfile(profileSpec);
@@ -381,7 +454,7 @@ function drawHives(context, project, depth, frame, settings, opening, scale) {
         addFace(faces, depth, [front[index], front[next], back[next], back[index]], wallColor, light, active ? 1 : .72);
         addFace(faces, depth, [outer[index], outer[next], front[next], front[index]], rimColor, light, active ? 1.08 : .78);
       }
-      cellInfo.push({ cell: geometry, up: cell.up, active, alliance, basis, front, palette, profile: profileSpec });
+      cellInfo.push({ cell: geometry, up, active, alliance, basis, front, palette, profile: profileSpec });
     }
   }
   faces.sort((a, b) => b.depth - a.depth);
@@ -663,11 +736,13 @@ function drawRobot(context, project, depth, frame, width, length, robotHeight, r
       context.stroke();
     }
   }
+  const launchRadius = frame.hood >= .5 ? 1.81 : 1.425;
+  const launchForward = -1.021, launchLeft = -0.119;
   const shotX = Number.isFinite(frame.launchX)
-    ? frame.launchX : x + Math.cos(shooterAngle) * 1.9;
+    ? frame.launchX : x + Math.cos(shooterAngle) * launchForward - Math.sin(shooterAngle) * launchLeft;
   const shotY = Number.isFinite(frame.launchY)
-    ? frame.launchY : y + Math.sin(shooterAngle) * 1.9;
-  const shotZ = Number.isFinite(frame.launchZ) ? frame.launchZ : 11.7;
+    ? frame.launchY : y + Math.sin(shooterAngle) * launchForward + Math.cos(shooterAngle) * launchLeft;
+  const shotZ = Number.isFinite(frame.launchZ) ? frame.launchZ : 11.724 + 1.42 + launchRadius;
   const elevation = (Number.isFinite(frame.launchAngle)
     ? frame.launchAngle : (frame.hood >= .5 ? 57 : 60)) * Math.PI / 180;
   segment(context, project, [x, y, 9.3], [shotX, shotY, shotZ], shooterColor, 2.1);
@@ -719,7 +794,7 @@ function drawHud(context, width, shots, time, activeBalls, opening) {
       (activeBalls.length ? ` · highest ${Math.round(highest)} in` : '');
     context.fillText(line, 27, 49);
   }
-  const hint = 'Drag to orbit · scroll to zoom · double-click to reset';
+  const hint = 'Drag to orbit · right-drag to pan · scroll to zoom · double-click to reset';
   context.font = '11px system-ui, sans-serif';
   context.textAlign = 'right';
   context.fillStyle = 'rgba(159, 181, 165, .72)';
@@ -735,10 +810,11 @@ export function drawReplay3D(canvas, options) {
   const time = frame.t;
   const settings = options.settings;
   const activeAlliance = settings?.alliance === 'red' ? 'red' : 'blue';
-  const opening = openingFromOptions(options.opening, activeAlliance);
+  const cameraOpening = openingFromOptions(options.opening, activeAlliance);
+  const opening = frameOpening(options.opening, activeAlliance, frame);
   const robotLength = clamp(Number(settings?.length) || 18, 8, 24);
   const robotWidth = clamp(Number(settings?.width) || 18, 8, 24);
-  const camera = makeCamera(options.view ?? {}, canvas, opening);
+  const camera = makeCamera(options.view ?? {}, canvas, cameraOpening);
   const { project, depth, scale } = camera;
   const shots = Array.isArray(replay?.shots) ? replay.shots : [];
 

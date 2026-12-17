@@ -18,18 +18,23 @@ import java.util.concurrent.locks.LockSupport;
 public final class Runtime {
     private static Runtime instance;
     private static final double DT = 0.02;
+    private static final double DRIVE_MOTOR_TIME_CONSTANT = 0.06;
+    private static final double HIVE_TIP_SWING = Math.PI / 3;
+    private static final double HIVE_TIP_ANIMATION_SECONDS = 0.36;
+    private static final double HIVE_PIVOT_Y = 72.0;
+    private static final double HIVE_PIVOT_Z = 43.95;
+    private static final double HIVE_DOWN_Z = 36.230;
     private static final double FIELD = 144;
     private static final double GRAVITY = 386.09;
     // TeamCode measures the shooter flywheel saturating at 2260-2300 ticks/s
     // (TuningFlywheelControl.FULL_SPEED_TICKS_PER_SECOND = 2300).
     private static final double SHOOTER_FULL_SPEED_TICKS_PER_SECOND = 2300.0;
-    // Full-speed launch speed set so the default OpMode shot at measured
-    // saturation crosses the upward CELL center height (57.302 in) from the
-    // CAD launcher mouth. The TeamCode distance/speed trials are relative and
-    // do not define an absolute exit speed or launch angle; fitting them
-    // literally to the upward opening gives about 75 deg / 330 in/s and makes
-    // the default 97%-of-motor-max command overshoot.
-    private static final double SHOOTER_FULL_EXIT_SPEED = 228.3;
+    // Full-speed launch speed calibrated to the TeamCode autonomous pollen
+    // tuning: 56% of 2300 ticks/s hits the CELL opening from the 37.2 in
+    // shooting pose. From the top flywheel/hood launch gap, 56% gives about
+    // 230 in/s and passes through both alliance openings; the default OpMode's
+    // untuned full-speed command is not a calibrated shot.
+    private static final double SHOOTER_FULL_EXIT_SPEED = 410.0;
     private static final double POLLEN_LAUNCH_DEGREES = 60.0;
     private static final double NECTAR_LAUNCH_DEGREES = 57.0;
     private static final int AUTO_TICKS = 1500;
@@ -75,7 +80,7 @@ public final class Runtime {
             59.292, 55.377, -0.8720, 0.4895,
             59.192, 91.874, 0.8599, -0.5104,
     };
-    private static final double[][][] HIVE_CELL_POLYGONS = buildHiveCellPolygons();
+    private double[][][] hiveCellPolygons = new double[0][][];
 
     private record Location(double x, double y) {
         Location mirror() { return new Location(FIELD - x, FIELD - y); }
@@ -152,8 +157,7 @@ public final class Runtime {
 
     private final boolean red;
     private final int activeNectarKind;
-    private Location hive;
-    private final double openingX, openingY, openingNormalY;
+    private double openingX, openingY, openingNormalY;
     private final String[] names;
     private final int[] polarity = new int[4];
     private final Flower[] flowers = new Flower[FLOWERS.length];
@@ -172,6 +176,9 @@ public final class Runtime {
     private final int intakePolarity;
     private OpMode op;
     private int ticks, cellPollen, cellNectar, tips;
+    private double driveFl, driveFr, driveBl, driveBr;
+    private double hiveSwing, hiveSwingFrom, hiveSwingTo;
+    private int hiveSwingTicks = -1;
     private double x, y, yaw, turret, hood, intake, shooter, shooterVelocity, cooldown;
     private double vx, vy, omega;
     private int intakeColor = -1, intakeColorUntil = -4;
@@ -204,13 +211,9 @@ public final class Runtime {
 
     Runtime(String[] args) {
         red = args[1].equals("red");
-        Location blueOpening = new Location(OPENING_X, OPENING_Y);
-        hive = onSide(blueOpening);
-        openingX = hive.x;
-        openingY = hive.y;
-        openingNormalY = red ? -OPENING_NORMAL_H : OPENING_NORMAL_H;
         cellPollen = 0;
         cellNectar = 3;
+        updateOpeningForTips();
         width = Double.parseDouble(args[6]);
         length = Double.parseDouble(args[7]);
         realtime = args.length > 9 && Boolean.parseBoolean(args[9]);
@@ -310,8 +313,8 @@ public final class Runtime {
 
     public double[] vision() {
         double cameraOffset = length / 2 - 2;
-        double dx = hive.x - (x + Math.cos(yaw) * cameraOffset);
-        double dy = hive.y - (y + Math.sin(yaw) * cameraOffset);
+        double dx = openingX - (x + Math.cos(yaw) * cameraOffset);
+        double dy = openingY - (y + Math.sin(yaw) * cameraOffset);
         double distance = Math.hypot(dx, dy);
         double tx = Math.toDegrees(wrap(yaw - Math.atan2(dy, dx)));
         if (Math.abs(tx) > 31 || distance > 132) return null;
@@ -471,7 +474,14 @@ public final class Runtime {
         return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
     }
 
-    private static double[][][] buildHiveCellPolygons() {
+    private void refreshHiveCellPolygons() {
+        boolean flipped = (tips & 1) == 1;
+        double blueSwing = flipped && !red ? -HIVE_TIP_SWING : 0;
+        double redSwing = flipped && red ? HIVE_TIP_SWING : 0;
+        hiveCellPolygons = buildHiveCellPolygons(blueSwing, redSwing);
+    }
+
+    private static double[][][] buildHiveCellPolygons(double blueSwing, double redSwing) {
         double[][] profile = {
                 {-OPENING_HALF_WIDTH - 0.75, OPENING_BOTTOM - 0.72},
                 {OPENING_HALF_WIDTH + 0.75, OPENING_BOTTOM - 0.72},
@@ -485,6 +495,15 @@ public final class Runtime {
             double cy = HIVE_CELLS[cell * 4 + 1];
             double ny = HIVE_CELLS[cell * 4 + 2];
             double nz = HIVE_CELLS[cell * 4 + 3];
+            double cz = (cell == 0 || cell == 2) ? OPENING_Z : HIVE_DOWN_Z;
+            double swing = cell < 2 ? blueSwing : redSwing;
+            double cos = Math.cos(swing), sin = Math.sin(swing);
+            double dy = cy - HIVE_PIVOT_Y, dz = cz - HIVE_PIVOT_Z;
+            cy = HIVE_PIVOT_Y + dy * cos - dz * sin;
+            double rotatedNY = ny * cos - nz * sin;
+            double rotatedNZ = ny * sin + nz * cos;
+            ny = rotatedNY;
+            nz = rotatedNZ;
             double upY = -nz;
             double upZ = ny;
             if (upZ < 0) {
@@ -530,7 +549,7 @@ public final class Runtime {
                 {testX - hl * cos + hw * sin, testY - hl * sin - hw * cos},
                 {testX - hl * cos - hw * sin, testY - hl * sin + hw * cos},
         };
-        for (double[][] polygon : HIVE_CELL_POLYGONS) {
+        for (double[][] polygon : hiveCellPolygons) {
             if (polygonsIntersect(robot, polygon)) return true;
         }
         return false;
@@ -597,10 +616,23 @@ public final class Runtime {
     }
 
     private void tick(boolean powered) {
-        double fl = powered ? motor(0) * polarity[0] : 0;
-        double fr = powered ? motor(1) * polarity[1] : 0;
-        double bl = powered ? motor(2) * polarity[2] : 0;
-        double br = powered ? motor(3) * polarity[3] : 0;
+        double driveDecay = Math.exp(-DT / DRIVE_MOTOR_TIME_CONSTANT);
+        double driveAlpha = 1.0 - driveDecay;
+        if (powered) {
+            driveFl += (motor(0) * polarity[0] - driveFl) * driveAlpha;
+            driveFr += (motor(1) * polarity[1] - driveFr) * driveAlpha;
+            driveBl += (motor(2) * polarity[2] - driveBl) * driveAlpha;
+            driveBr += (motor(3) * polarity[3] - driveBr) * driveAlpha;
+        } else {
+            driveFl *= driveDecay;
+            driveFr *= driveDecay;
+            driveBl *= driveDecay;
+            driveBr *= driveDecay;
+        }
+        double fl = driveFl;
+        double fr = driveFr;
+        double bl = driveBl;
+        double br = driveBr;
         double forward = (fl + fr + bl + br) * 15;
         double left = (-fl + fr + bl - br) * 13;
         double turn = (-fl + fr - bl + br) * 0.95;
@@ -660,9 +692,7 @@ public final class Runtime {
         backRightAngle += br * radiansAtFullWheelPower;
         intakeAngle += intake * DT * 16;
         shooterAngle += shooter * DT * 31;
-        if (intake > 0.1 && cargo.size() < 4
-                && (!pollenPortrait || ticks >= intakeColorUntil + 4)
-                && !collectFromFlower()) collect();
+        if (intake > 0.1 && cargo.size() < 4 && !collectFromFlower()) collect();
         if (intake < -0.1 && !cargo.isEmpty() && cooldown <= 0) {
             double[] eject = RobotGeometry.intakeEjectPoint(x, y, yaw);
             ground.add(new Piece(clamp(eject[0], 2, FIELD - 2), clamp(eject[1], 2, FIELD - 2),
@@ -677,6 +707,7 @@ public final class Runtime {
                 && feederOpen && !cargo.isEmpty()) fire();
         cooldown -= DT;
         updateProjectiles();
+        advanceHiveTipAnimation();
         ticks++;
         if (ticks == AUTO_TICKS) {
             autoLeave = leavePoints();
@@ -900,11 +931,18 @@ public final class Runtime {
                     log("Piece entered the hive cell");
                     if (cellShouldTip()) {
                         int spilledPollen = cellPollen, spilledNectar = cellNectar;
+                        double tippedX = openingX;
+                        double tippedNormalY = openingNormalY;
+                        double tippedBaseY = tippedNormalY >= 0
+                                ? HIVE_CELLS[3 * 4 + 1] : HIVE_CELLS[1 * 4 + 1];
                         tips++;
                         cellPollen = 0;
                         cellNectar = 0;
                         log("Simulated hive tip (+20)");
-                        spillCellContents(spilledPollen, spilledNectar);
+                        startHiveTipAnimation();
+                        updateOpeningForTips();
+                        spillCellContents(spilledPollen, spilledNectar,
+                                tippedX, tippedBaseY, tippedNormalY);
                         enterAvailableNectar();
                     }
                 } else if (forwardCrossing && shot != null && !shot.planeCrossed) {
@@ -943,17 +981,51 @@ public final class Runtime {
     }
 
     private boolean cellShouldTip() {
+        // Event Field Setup Guide calibration: 8 POLLEN, or 3 POLLEN + 3 NECTAR
+        // (each upward CELL starts with 3 NECTAR, so its first tip needs 3 POLLEN).
         return cellPollen >= 8 || (cellPollen >= 3 && cellNectar >= 3);
     }
 
-    private void spillCellContents(int spilledPollen, int spilledNectar) {
+    private int activeCellIndex() {
+        int parity = tips & 1;
+        return red ? (parity == 0 ? 2 : 3) : (parity == 0 ? 0 : 1);
+    }
+
+    private void updateOpeningForTips() {
+        boolean flipped = (tips & 1) == 1;
+        int cell = activeCellIndex();
+        openingX = HIVE_CELLS[cell * 4];
+        if (red) {
+            openingY = flipped ? HIVE_CELLS[0 * 4 + 1] : HIVE_CELLS[2 * 4 + 1];
+            openingNormalY = flipped ? OPENING_NORMAL_H : -OPENING_NORMAL_H;
+        } else {
+            openingY = flipped ? HIVE_CELLS[2 * 4 + 1] : HIVE_CELLS[0 * 4 + 1];
+            openingNormalY = flipped ? -OPENING_NORMAL_H : OPENING_NORMAL_H;
+        }
+        refreshHiveCellPolygons();
+    }
+
+    private void startHiveTipAnimation() {
+        hiveSwingFrom = hiveSwing;
+        hiveSwingTo = (tips & 1) == 0 ? 0 : (red ? HIVE_TIP_SWING : -HIVE_TIP_SWING);
+        hiveSwingTicks = 0;
+    }
+
+    private void advanceHiveTipAnimation() {
+        if (hiveSwingTicks < 0) return;
+        hiveSwingTicks++;
+        double progress = Math.min(1, hiveSwingTicks * DT / HIVE_TIP_ANIMATION_SECONDS);
+        double eased = progress * progress * (3 - 2 * progress);
+        hiveSwing = hiveSwingFrom + (hiveSwingTo - hiveSwingFrom) * eased;
+        if (progress >= 1) hiveSwingTicks = -1;
+    }
+
+    private void spillCellContents(int spilledPollen, int spilledNectar,
+            double originX, double originY, double sideNormalY) {
         int total = spilledPollen + spilledNectar;
         List<Piece> spilledPieces = new ArrayList<>();
-        // After the tip, the old active CELL is the opposite, downward-facing CELL.
-        int flippedCell = red ? 3 : 1;
-        double originX = HIVE_CELLS[flippedCell * 4];
-        double originY = HIVE_CELLS[flippedCell * 4 + 1];
-        double baseAngle = Math.atan2(HIVE_CELLS[flippedCell * 4 + 2], 0);
+        // The tipped CELL lowers on its own side and dumps its contents there.
+        double baseAngle = Math.atan2(sideNormalY, 0);
         for (int index = 0; index < total; index++) {
             int kind = index < spilledNectar ? activeNectarKind : 0;
             double radius = pieceRadius(kind);
@@ -964,7 +1036,7 @@ public final class Runtime {
                 double distance = 4.2 + 1.35 * Math.sqrt(index * 3.0 + attempt);
                 double candidateX = originX + Math.cos(angle) * distance;
                 double candidateY = originY + Math.sin(angle) * distance;
-                if (spillSpotFree(candidateX, candidateY, radius, spilledPieces)) {
+                if (spillSpotFree(candidateX, candidateY, radius, spilledPieces, sideNormalY)) {
                     spillX = candidateX;
                     spillY = candidateY;
                     placed = true;
@@ -973,7 +1045,7 @@ public final class Runtime {
             if (!placed) {
                 for (double py = radius + 0.75; py <= FIELD - radius - 0.75 && !placed; py += 2.0) {
                     for (double px = radius + 0.75; px <= FIELD - radius - 0.75; px += 2.0) {
-                        if (spillSpotFree(px, py, radius, spilledPieces)) {
+                        if (spillSpotFree(px, py, radius, spilledPieces, sideNormalY)) {
                             spillX = px;
                             spillY = py;
                             placed = true;
@@ -989,11 +1061,14 @@ public final class Runtime {
         ground.addAll(spilledPieces);
     }
 
-    private boolean spillSpotFree(double px, double py, double radius, List<Piece> pending) {
+    private boolean spillSpotFree(double px, double py, double radius,
+            List<Piece> pending, double sideNormalY) {
         if (px < radius + 0.75 || px > FIELD - radius - 0.75
                 || py < radius + 0.75 || py > FIELD - radius - 0.75) {
             return false;
         }
+        double side = sideNormalY >= 0 ? 1 : -1;
+        if ((py - HIVE_PIVOT_Y) * side <= radius + 0.5) return false;
         if (flowerAt(px, py, FLOWER_STRUCTURE_RADIUS + radius) != null) return false;
         if (overlapsHiveStructure(px, py, radius)) return false;
         for (double braceX : HIVE_BRACE_X) {
@@ -1041,8 +1116,8 @@ public final class Runtime {
         return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
     }
 
-    private static boolean overlapsHiveStructure(double px, double py, double radius) {
-        for (double[][] polygon : HIVE_CELL_POLYGONS) {
+    private boolean overlapsHiveStructure(double px, double py, double radius) {
+        for (double[][] polygon : hiveCellPolygons) {
             if (pointInPolygon(px, py, polygon)) return true;
             for (int i = 0; i < polygon.length; i++) {
                 double[] a = polygon[i];
@@ -1070,13 +1145,13 @@ public final class Runtime {
                 + "\"launchAngle\":%.1f,\"launchX\":%.3f,\"launchY\":%.3f,\"launchZ\":%.3f,"
                 + "\"wheelAngle\":%.4f,\"wheelAngles\":[%.4f,%.4f,%.4f,%.4f],"
                 + "\"intakeAngle\":%.4f,\"shooterAngle\":%.4f,\"feederOpen\":%b,"
-                + "\"hive\":%d,\"cellPollen\":%d,\"cellNectar\":%d,\"tips\":%d,"
+                + "\"hive\":%d,\"cellPollen\":%d,\"cellNectar\":%d,\"tips\":%d,\"hiveSwing\":%.4f,"
                 + "\"cargo\":%s,\"pieces\":[",
                 seconds(), phase(), x, y, yaw, turret, hood, intake, shooter, shooterVelocity,
                 hood >= 0.5 ? NECTAR_LAUNCH_DEGREES : POLLEN_LAUNCH_DEGREES,
                 mouth[0], mouth[1], mouth[2],
                 wheelAngle, frontLeftAngle, frontRightAngle, backLeftAngle, backRightAngle, intakeAngle,
-                shooterAngle, feederOpen, cellPollen + cellNectar, cellPollen, cellNectar, tips, cargo));
+                shooterAngle, feederOpen, cellPollen + cellNectar, cellPollen, cellNectar, tips, hiveSwing, cargo));
         boolean first = true;
         for (List<Piece> pieces : List.of(ground, air)) {
             for (Piece piece : pieces) {

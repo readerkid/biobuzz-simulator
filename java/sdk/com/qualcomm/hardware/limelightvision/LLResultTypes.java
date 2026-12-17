@@ -14,13 +14,16 @@ public final class LLResultTypes {
         private final int id;
         private final double tx;
         private final double ty;
+        private final double targetArea;
         private final double distanceInches;
         private final long acquisitionTime;
 
-        FiducialResult(int id, double tx, double ty, double distanceInches, double timestamp) {
+        FiducialResult(int id, double tx, double ty, double targetArea,
+                double distanceInches, double timestamp) {
             this.id = id;
             this.tx = tx;
             this.ty = ty;
+            this.targetArea = targetArea;
             this.distanceInches = distanceInches;
             acquisitionTime = Math.round(timestamp * 1_000_000_000);
         }
@@ -35,6 +38,10 @@ public final class LLResultTypes {
 
         public double getTargetYDegrees() {
             return ty;
+        }
+
+        public double getTargetArea() {
+            return targetArea;
         }
 
         public Pose3D getTargetPoseCameraSpace() {

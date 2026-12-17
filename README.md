@@ -1,41 +1,56 @@
 # BIOBUZZ autonomous simulator
 
-This repository contains the simulator server, browser interface, and
-simulated Java FTC SDK. It runs autonomous OpModes from an FTC Android
-project with Java sources under `TeamCode/src/main/java`.
+This repository contains the simulator server, browser interface, simulated
+Java FTC SDK, the team's TeamCode sources, and the Java libraries needed to
+compile and run the autonomous OpModes. A fresh clone runs without Android
+Studio, Gradle, or an FTC project.
 
-The default OpMode (`PedroPollenShootAndPark`) and the Pedro and Ivy
-libraries are in the team project:
-[ftc-19856/FtcRobotController2026-2027](https://github.com/ftc-19856/FtcRobotController2026-2027).
-Clone that project and open or build it once in Android Studio before
-running its autos in the simulator.
+## Requirements and start
 
-Clone the simulator repository as `simulator` inside the FTC project:
+- Python 3.8 or newer.
+- JDK 17 or newer, with `java` and `javac` on `PATH`. You can also set
+  `JAVA_HOME` or pass `--jdk /path/to/jdk`.
+- On Debian or Ubuntu: `sudo apt-get update && sudo apt-get install -y python3 openjdk-17-jdk-headless`.
 
-```sh
-git clone https://github.com/readerkid/biobuzz-simulator.git simulator
-cd FtcRobotController2026-2027
-python3 simulator/serve.py --team-project .
-```
-
-Or clone it anywhere and pass the path to your FTC project:
+Clone and start the simulator:
 
 ```sh
 git clone https://github.com/readerkid/biobuzz-simulator.git
 cd biobuzz-simulator
+python3 serve.py
+```
+
+Open [the local simulator](http://127.0.0.1:8765/). Stop the server with
+Ctrl+C. The server listens on `127.0.0.1` only. To use it on a remote Linux
+machine, forward the port from your computer:
+
+```sh
+ssh -L 8765:127.0.0.1:8765 user@your-server
+```
+
+Then open <http://127.0.0.1:8765/> in the browser on your computer.
+
+The repository includes:
+
+- `TeamCode/src/main/java`: the team's TeamCode snapshot at commit `a1e0d9a`.
+  It includes `BlueHiveGardenAuto` and `RedHiveGardenAuto`. This is source for
+  the simulator, not a full Android Studio project.
+- `build.dependencies.gradle` and `TeamCode/build.gradle`: the build files
+  `serve.py` reads to check the library versions.
+- `vendor/java-libs/`: Pedro Rev Hub 3.0.1, Pedro core 3.0.1, Ivy core 1.1.1,
+  Ivy Pedro 1.1.1, JetBrains annotations 13.0, and Kotlin standard library
+  2.4.10. `serve.py` uses these when the Gradle cache does not have a library.
+
+To use a different FTC project or Gradle cache, pass `--team-project` or
+`--gradle-user-home`:
+
+```sh
 python3 serve.py --team-project /path/to/FtcRobotController2026-2027
 ```
 
-The simulator needs Python 3.8+ and a JDK 17+. If the JDK is installed
-but absent from PATH, use `--jdk /path/to/jdk` or set `JAVA_HOME`.
-The team OpModes use Pedro and Ivy libraries from the local Gradle cache,
-so open or build the FTC project in Android Studio once before running
-them in the simulator.
-
-Open [the local simulator](http://127.0.0.1:8765/). Stop the server
-with Ctrl+C.
-
 The default OpMode is **PedroPollenShootAndPark** when it is present.
+The available OpMode list includes every TeamCode `@Autonomous` class,
+including **Blue Hive Garden Auto** and **Red Hive Garden Auto**.
 `/api/session` reads `START_X`, `START_Y` and `START_HEADING` from each
 OpMode (and route starts from `BlueAlliancePaths` / `RedAlliancePaths`).
 Selecting a known OpMode shows its `startingPose()` and selects the
@@ -48,8 +63,9 @@ If the field pose differs from the OpMode start pose, the setup panel
 shows a clear warning, and the run log also warns at 0.00 s. `startingPose()`
 is never edited in TeamCode. `GoBildaPinpointDriver.setPosition()` also
 records a Pinpoint start-mismatch warning in the run log.
-Pedro Rev Hub 3.0.1 and Ivy 1.1.1 run from the local Gradle cache, with
-simulated Pinpoint odometry, color sensing and Limelight detections.
+Pedro Rev Hub 3.0.1 and Ivy 1.1.1 run from the bundled Java libraries, or
+from a Gradle cache when present, with simulated Pinpoint odometry, color
+sensing and Limelight detections.
 The replay becomes available after the 30-second run because the
 libraries use wall-clock timers. FTC Panels telemetry goes to the
 run log and the simulated camera reports detections without a video feed.
@@ -82,8 +98,9 @@ run log and the simulated camera reports detections without a video feed.
 
 ## 3D field replay
 
-The field opens in **3D height view**. Drag to orbit, scroll to zoom,
-and double-click (or press **Reset view**) to restore the default view.
+The field opens in **3D height view**. Drag to orbit, right-drag to pan
+to different areas, scroll to zoom, and double-click (or press **Reset
+view**) to restore the default view.
 Use **Overhead** to switch to the flat field map and **3D height view**
 to return. The robot in 3D is the same Main Robot CAD mesh used by the
 model preview, drawn with the WebGL CAD renderer in the field camera
@@ -98,10 +115,11 @@ manual's approximate 18.8 in spacing. The opening plane tilts about
 29° from vertical and faces the
 outboard side: the blue upward CELL faces the scoring side and the red
 upward CELL faces the audience side. The active opening center is at
-57.3 in with a height ruler. After a HIVE tip, the active opening stays
-at the same field position because the paired CELL rotates into the
-upward position. The active CELL shows its tracked pollen and nectar
-counts; the other upward CELL shows its three staged nectar.
+57.3 in with a height ruler. At a HIVE tip, the seesaw visibly swings
+60 degrees about its pivot and the paired CELL rotates up on the
+opposite side, so the active opening moves to that end. The active CELL
+shows its tracked pollen and nectar counts; the other upward CELL shows
+its three staged nectar.
 
 In 3D, each air ball shows a vertical drop line and height in inches.
 Every shot gets a path and an **IN**, **OVER**, **UNDER**, **MISS**, or
@@ -140,7 +158,7 @@ elapsed time. Iterative OpModes receive `init`, one `init_loop`,
 | --- | --- | --- |
 | Mecanum drive | `frontLeft`, `frontRight`, `backLeft`, `backRight` | Four motors, an 18 × 18 in footprint, a nominal 60 in/s forward speed |
 | Front rubber-band intake | `intake` | Positive power collects into a four-piece FIFO at the CAD roller mouth, negative power ejects in front of the roller |
-| Under-shooter | `shooter` | Actual encoder ticks/s (capped at 2300) sets exit speed: 228.3 in/s at full speed, 60° pollen / 57° nectar; fires from the CAD flywheel mouth when the feeder is open and the intake feeds |
+| Under-shooter | `shooter` | Actual encoder ticks/s (capped at 2300) sets exit speed: 410 in/s at full speed, 60° pollen / 57° nectar; fires from the top gap between the CAD flywheel and hood when the feeder is open and the intake feeds |
 | Feed gate | `feeder` | Assumed servo: with Low selected, physical position below 0.1 feeds while held open; with High selected, above 0.55 feeds. TeamCode defaults are open 0.0 and closed 0.50. |
 | Turret | `turret` | Servo positions 0, 0.5 and 1 correspond to −90°, forward and +90° |
 | Hood | `hood` | Physical servo positions below 0.5 select pollen and positions at or above 0.5 select nectar |
@@ -184,14 +202,17 @@ simulation assumptions.
 
 The mechanism model uses the Main Robot CAD (`main-robot.glb`). The front
 intake roller is centered 6.62 in forward of the robot center with its
-12.3 in wide mouth at 8.07 in forward. Running the intake motor also
+12.3 in CAD roller at 8.07 in forward; its compliant side guides give an
+effective capture width of 15.2 in. Running the intake motor also
 drives the transfer; a shot feeds only while intake is powered forward,
 the shooter is spinning, and the feeder/blocker is open. Collected floor
 pieces and aligned flower-bottom pollen enter the four-piece FIFO at that
-front roller. The turret pivots at 3.02 in behind the robot center, and
-the flywheel mouth is 11.72 in high; the ball origin follows the turret
-rotation about that CAD pivot, and the replay muzzle marker uses the same
-CAD-derived launch point.
+front roller. The turret pivots at 3.02 in behind the robot center. The
+ball origin is at the top gap between the flywheel and hood: above the
+flywheel mesh center (1.02 in behind and 11.72 in above robot center) by
+the flywheel and piece radii. It follows the turret rotation about that
+CAD pivot, and the replay muzzle marker uses the same CAD-derived launch
+point.
 
 The field models a nominal 144 in square with tape positions from the
 official field CAD: red loading zone x 0–12, y 96–119 in; blue loading
@@ -225,7 +246,7 @@ TRANSITION and TELEOP. Frames are captured every 0.1 s in AUTO and every
 | LEAVE (3) | 10.5.4 / Table 10-2 | Assessed at end of AUTO: robot footprint strictly inside all four walls after starting with the footprint touching a wall |
 | AUTO PARK (5) | 10.5.4, G304 | Assessed at end of AUTO: robot at least partially overlaps its own LOADING ZONE |
 | TELEOP PARK (5) | 10.5.4, G304 | Assessed at end of match: robot at least partially overlaps its own LOADING ZONE |
-| HIVE TIP (20) | 10.5.1 | Active CELL tips at 8 pollen, or 3 pollen and 3 nectar; it starts with 3 nectar, resets to empty, and spills all contents around the flipped cell's new base position. Tips completed before TELEOP starts count as AUTO, later tips as TELEOP |
+| HIVE TIP (20) | 10.5.1 | Active CELL tips at 8 pollen, or 3 pollen and 3 nectar; it starts with 3 nectar, resets to empty, swings to the paired CELL, and spills all contents on the tipped CELL's own side around its lowered base. Tips completed before TELEOP starts count as AUTO, later tips as TELEOP |
 | FLOWER ownership and pieces (2 each) | 10.5.2 | At end of match, qualifying pieces are those at least partially between the middle and top rings; the top-most qualifying NECTAR color owns the flower and scores 2 for every qualifying piece in it, regardless of color |
 | FLOWER Bottom NECTAR Bonus (5) | 10.5.2 | At end of match, the bottom-most qualifying NECTAR color earns the 5-point bonus for that flower |
 | GARDEN (1 each) | 10.5.3 | At end of match, each POLLEN or NECTAR at least partially in the active alliance's garden scores 1 for the garden color, regardless of who placed it |
@@ -320,29 +341,33 @@ Scoring details and approximations:
 - Shooter launch speed follows the shooter motor's actual encoder
   velocity, capped at the TeamCode measured saturation of 2300 ticks/s
   (`TuningFlywheelControl.FULL_SPEED_TICKS_PER_SECOND`). Full-speed exit
-  speed is 228.3 in/s with fixed 60° pollen and 57° nectar elevation. The
-  launch origin is the ball center at the Main Robot CAD flywheel mouth
-  (flywheel center 0.96 in behind and 11.72 in above robot center, plus
-  flywheel and piece radii), rotated around the CAD turret pivot, so the
-  default `PedroPollenShootAndPark` shot crosses the active opening center
-  height (57.302 in) instead of overshooting. The TeamCode tuning table
-  (61/63/68% at 35/41/50 in) is relative and does not define an absolute
-  exit speed or hood angle; fitting it literally to the upward opening
-  implies about 75° and 330 in/s and makes the default 97%-of-motor-max
-  command overshoot. No air drag or hood angle calibration is modeled.
+  speed is 410 in/s with fixed 60° pollen and 57° nectar elevation. The
+  launch origin is the ball center at the Main Robot CAD top gap between
+  the flywheel and hood (above the flywheel mesh center 1.02 in behind,
+  0.12 in right and 11.72 in above robot center, by the flywheel and piece
+  radii), rotated around the CAD turret pivot. The full-speed value is
+  calibrated to the TeamCode autonomous pollen target: 56% of 2300 ticks/s
+  gives about 230 in/s and passes through both alliance openings from the
+  37.2 in shooting pose. The default `PedroPollenShootAndPark` full-speed
+  command is not a calibrated shot and now overshoots. No air drag or hood
+  angle calibration is modeled.
 - The intake capture volume is the CAD front roller cylinder plus piece
-  radius, capped at its 12.3 in width; it does not reach past the roller.
-  Flower-bottom retrieval uses the same front intake alignment and the
+  radius, with a 15.2 in effective mouth that includes the compliant side
+  guides; it does not reach past the roller. Flower-bottom retrieval uses
+  the same front intake alignment and the
   robot-to-flower contact distance. The transfer, feed blocker and flywheel
   are abstracted as a FIFO: individual transfer timing is not simulated,
   but feeding requires forward intake power, an open blocker and shooter
   speed above the firing threshold.
 - Drive traction, shot trajectories, hive tipping, cell spill placement,
-  piece stacking and the Limelight view use approximations. A tip is
-  applied at the threshold instead of simulating swing and damper
-  contact. Spilled CELL contents scatter directly to separate ground
-  spots around the flipped cell's new base position; they avoid each
-  other, the robot, flowers, hive structure and walls, but do not roll. Catching a spill (G409) is not
+  piece stacking and the Limelight view use approximations. Drive wheels
+  use a 60 ms first-order speed response, and collector pickup can take
+  adjacent pieces without the color-sensor blanking gap blocking a fast
+  sweep. A tip is applied at the threshold and the replay animates the
+  60 degree swing; damper contact is not simulated. Spilled CELL contents
+  scatter directly to separate ground spots on the tipped CELL's own
+  side around its lowered base; they avoid each other, the robot,
+  flowers, hive structure and walls, but do not roll. Catching a spill (G409) is not
   possible. Missed shots that leave the field are removed instead of
   applying G405 ejection penalties. The four-piece CONTROL
   limit (G407) is enforced by the four-piece cargo cap. No opponent

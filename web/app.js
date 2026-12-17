@@ -1,5 +1,5 @@
 import { loadCad, drawCad } from './cad.js';
-import { drawReplay3D } from './replay3d.js';
+import { drawReplay3D, panReplay3D } from './replay3d.js';
 
 const byId = (id) => document.getElementById(id);
 const field = byId('field');
@@ -62,7 +62,7 @@ let mapping = Object.create(null);
 let modelRequest = 0;
 let mainRobotTop;
 let fieldView = '3d';
-const defaultView3d = { azimuth: -55 * Math.PI / 180, elevation: 30 * Math.PI / 180, zoom: 1 };
+const defaultView3d = { azimuth: -55 * Math.PI / 180, elevation: 30 * Math.PI / 180, zoom: 1, panX: 0, panY: 0, panZ: 0 };
 const view3d = { ...defaultView3d };
 const NUMBER_RE = '[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?';
 
@@ -653,17 +653,20 @@ function loadingZone(rect, color, edge) {
 
 function target(frame, alliance) {
   // Upward-facing CELL opening center from the official BIOBUZZ field CAD.
-  // Blue: scoring side (+Y). Red: audience side (-Y). The active opening stays in
-  // place when a HIVE tips because the paired CELL rotates into the upward position.
+  // Blue: scoring side (+Y). Red: audience side (-Y). Each tip swings the paired
+  // CELL up on the opposite side of the same HIVE.
   const red = alliance === 'red';
-  return red ? [59.292, 55.377] : [84.708, 88.623];
+  const flipped = ((frame?.tips ?? 0) % 2) === 1;
+  if (red) return flipped ? [59.192, 88.623] : [59.292, 55.377];
+  return flipped ? [84.808, 55.377] : [84.708, 88.623];
 }
 
-function drawHiveOpeningTop(alliance, active, countLabel) {
-  const [cx, cy] = target({}, alliance);
+function drawHiveOpeningTop(alliance, active, countLabel, flipped = false) {
+  const [cx, cy] = target({ tips: flipped ? 1 : 0 }, alliance);
   const blue = alliance === 'blue';
-  const ky = blue ? -0.4895 : 0.4895;
-  const backShift = (blue ? 0.872 : -0.872) * 11;
+  const normalY = (blue ? 0.872 : -0.872) * (flipped ? -1 : 1);
+  const ky = -Math.sign(normalY) * 0.4895;
+  const backShift = normalY * 11;
   const hs = [-9.95, 9.95, 9.95, 0, -9.95];
   const ks = [-4.58, -4.58, 2.8, 9.32, 2.8];
   const front = hs.map((h, index) => [cx + h, size - (cy + ks[index] * ky)]);
@@ -739,7 +742,8 @@ function drawField(frame, settings) {
     const alliance = opposite ? (settings.alliance === 'red' ? 'blue' : 'red') : settings.alliance;
     const pollen = opposite ? 0 : (frame.cellPollen ?? 0);
     const nectar = opposite ? 3 : (frame.cellNectar ?? (frame.tips ? 0 : 3));
-    drawHiveOpeningTop(alliance, !opposite, opposite ? '3N' : `${pollen}P/${nectar}N`);
+    const flipped = !opposite && ((frame.tips ?? 0) % 2 === 1);
+    drawHiveOpeningTop(alliance, !opposite, opposite ? '3N' : `${pollen}P/${nectar}N`, flipped);
   }
   if (replay && pointer > 0) {
     line(ctx, replay.frames.slice(0, pointer + 1).map(({ x, y }) => [x, size - y]), '#a8efc8b0', .55);
@@ -946,11 +950,17 @@ byId('view-top').addEventListener('click', () => setFieldView('top'));
 byId('reset-view').addEventListener('click', resetView);
 
 let drag = null;
+field3d.addEventListener('contextmenu', (event) => {
+  if (fieldView === '3d') event.preventDefault();
+});
 field3d.addEventListener('pointerdown', (event) => {
-  if (fieldView !== '3d' || event.button !== 0) return;
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  if (fieldView !== '3d' || (event.button !== 0 && event.button !== 2)) return;
+  if (event.button === 2) event.preventDefault();
+  drag = { id: event.pointerId, x: event.clientX, y: event.clientY,
+    mode: event.button === 2 ? 'pan' : 'orbit' };
   field3d.setPointerCapture?.(event.pointerId);
   field3d.classList.add('dragging');
+  field3d.classList.toggle('panning', drag.mode === 'pan');
 });
 field3d.addEventListener('pointermove', (event) => {
   if (!drag || drag.id !== event.pointerId || fieldView !== '3d') return;
@@ -958,17 +968,26 @@ field3d.addEventListener('pointermove', (event) => {
   const dy = event.clientY - drag.y;
   drag.x = event.clientX;
   drag.y = event.clientY;
-  view3d.azimuth -= dx * .008;
-  view3d.elevation = clamp(view3d.elevation + dy * .006, .16, 1.45);
+  if (drag.mode === 'pan') {
+    const rect = field3d.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? field3d.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? field3d.height / rect.height : 1;
+    const settings = replay ? runSettings : getSettings();
+    panReplay3D(view3d, dx * scaleX, dy * scaleY, field3d, replay?.opening, settings.alliance);
+  } else {
+    view3d.azimuth -= dx * .008;
+    view3d.elevation = clamp(view3d.elevation + dy * .006, .16, 1.45);
+  }
   draw();
 });
 function endDrag(event) {
   if (!drag || (event && drag.id !== event.pointerId)) return;
   drag = null;
-  field3d.classList.remove('dragging');
+  field3d.classList.remove('dragging', 'panning');
 }
 field3d.addEventListener('pointerup', endDrag);
 field3d.addEventListener('pointercancel', endDrag);
+field3d.addEventListener('lostpointercapture', endDrag);
 field3d.addEventListener('wheel', (event) => {
   if (fieldView !== '3d') return;
   event.preventDefault();
