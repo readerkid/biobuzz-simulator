@@ -575,8 +575,12 @@ async function showMainRobot() {
   try {
     const response = await fetch('/assets/main-robot.glb');
     if (!response.ok) throw new Error('Main Robot asset unavailable. You can import a CAD mesh.');
-    const file = new File([await response.blob()], 'Main Robot.glb', { type: 'model/gltf-binary' });
-    const model = await loadCad(file);
+    const buffer = await response.arrayBuffer();
+    const model = await loadCad({
+      name: 'Main Robot.glb',
+      size: buffer.byteLength,
+      arrayBuffer: async () => buffer,
+    });
     if (request === modelRequest) showCad(model, true);
   } catch (error) {
     if (request === modelRequest) byId('cad-info').textContent = error.message;
