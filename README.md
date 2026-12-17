@@ -141,7 +141,7 @@ elapsed time. Iterative OpModes receive `init`, one `init_loop`,
 | Mecanum drive | `frontLeft`, `frontRight`, `backLeft`, `backRight` | Four motors, an 18 × 18 in footprint, a nominal 60 in/s forward speed |
 | Front rubber-band intake | `intake` | Positive power collects into a four-piece FIFO at the CAD roller mouth, negative power ejects in front of the roller |
 | Under-shooter | `shooter` | Actual encoder ticks/s (capped at 2300) sets exit speed: 228.3 in/s at full speed, 60° pollen / 57° nectar; fires from the CAD flywheel mouth when the feeder is open and the intake feeds |
-| Feed gate | `feeder` | Assumed servo, physical position above 0.55 feeds while held open |
+| Feed gate | `feeder` | Assumed servo: with Low selected, physical position below 0.1 feeds while held open; with High selected, above 0.55 feeds. TeamCode defaults are open 0.0 and closed 0.50. |
 | Turret | `turret` | Servo positions 0, 0.5 and 1 correspond to −90°, forward and +90° |
 | Hood | `hood` | Physical servo positions below 0.5 select pollen and positions at or above 0.5 select nectar |
 | Limelight | Any name requested as `Limelight3A` | Fixed above intake, aimed along chassis heading, with a representative alliance-hive tag |
@@ -162,8 +162,7 @@ rollers share the `intake` control. The flywheel follows `shooter`,
 the rotating stage follows `turret`, and the feed blocker follows
 the feed servo (`blocker` in the Pedro preset). The visual blocker
 opening angle and direction are estimates. The size rack follows
-the turret and keeps its exported size setting. The team configuration
-currently gives both `shooterSize` presets the same position.
+the turret; TeamCode sets `shooterSize` to 0.38 for pollen and 0.68 for nectar.
 **Use generic robot** restores the
 generic preview and field marker, and **Use Main Robot** brings the
 team model back.
@@ -226,7 +225,7 @@ TRANSITION and TELEOP. Frames are captured every 0.1 s in AUTO and every
 | LEAVE (3) | 10.5.4 / Table 10-2 | Assessed at end of AUTO: robot footprint strictly inside all four walls after starting with the footprint touching a wall |
 | AUTO PARK (5) | 10.5.4, G304 | Assessed at end of AUTO: robot at least partially overlaps its own LOADING ZONE |
 | TELEOP PARK (5) | 10.5.4, G304 | Assessed at end of match: robot at least partially overlaps its own LOADING ZONE |
-| HIVE TIP (20) | 10.5.1 | Active CELL tips at 8 pollen, or 3 pollen and 3 nectar; tips completed before TELEOP starts count as AUTO, later tips as TELEOP |
+| HIVE TIP (20) | 10.5.1 | Active CELL tips at 8 pollen, or 3 pollen and 3 nectar; it starts with 3 nectar, resets to empty, and spills all contents around the flipped cell's new base position. Tips completed before TELEOP starts count as AUTO, later tips as TELEOP |
 | FLOWER ownership and pieces (2 each) | 10.5.2 | At end of match, qualifying pieces are those at least partially between the middle and top rings; the top-most qualifying NECTAR color owns the flower and scores 2 for every qualifying piece in it, regardless of color |
 | FLOWER Bottom NECTAR Bonus (5) | 10.5.2 | At end of match, the bottom-most qualifying NECTAR color earns the 5-point bonus for that flower |
 | GARDEN (1 each) | 10.5.3 | At end of match, each POLLEN or NECTAR at least partially in the active alliance's garden scores 1 for the garden color, regardless of who placed it |
@@ -341,9 +340,11 @@ Scoring details and approximations:
 - Drive traction, shot trajectories, hive tipping, cell spill placement,
   piece stacking and the Limelight view use approximations. A tip is
   applied at the threshold instead of simulating swing and damper
-  contact. Spilled CELL contents go directly to the floor, so catching a
-  spill (G409) is not possible. Missed shots that leave the field are
-  removed instead of applying G405 ejection penalties. The four-piece CONTROL
+  contact. Spilled CELL contents scatter directly to separate ground
+  spots around the flipped cell's new base position; they avoid each
+  other, the robot, flowers, hive structure and walls, but do not roll. Catching a spill (G409) is not
+  possible. Missed shots that leave the field are removed instead of
+  applying G405 ejection penalties. The four-piece CONTROL
   limit (G407) is enforced by the four-piece cargo cap. No opponent
   NECTAR exists, so G408 is not tested.
 - Field-relative Limelight bot poses and full vision processing are

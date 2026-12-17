@@ -1,16 +1,38 @@
 package com.qualcomm.robotcore.hardware;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 public class HardwareMap {
     public final Map<String, Object> devices = new LinkedHashMap<>();
     public final DeviceMapping<DcMotor> dcMotor = new DeviceMapping<>(DcMotor.class);
     public final DeviceMapping<Servo> servo = new DeviceMapping<>(Servo.class);
     public final DeviceMapping<CRServo> crservo = new DeviceMapping<>(CRServo.class);
+    private final Set<String> configuredNames = new LinkedHashSet<>();
+
+    public void setConfiguredNames(Collection<String> names) {
+        configuredNames.clear();
+        configuredNames.addAll(names);
+    }
 
     public <T> T get(Class<? extends T> deviceType, String name) {
         Object device = devices.computeIfAbsent(name, key -> create(deviceType, key));
+        if (!deviceType.isInstance(device)) {
+            throw new IllegalArgumentException("Hardware name " + name + " already refers to "
+                    + device.getClass().getSimpleName() + ", not " + deviceType.getSimpleName());
+        }
+        return deviceType.cast(device);
+    }
+
+    public <T> T tryGet(Class<? extends T> deviceType, String name) {
+        if (!devices.containsKey(name)) {
+            if (!configuredNames.isEmpty() && !configuredNames.contains(name)) return null;
+            devices.put(name, create(deviceType, name));
+        }
+        Object device = devices.get(name);
         if (!deviceType.isInstance(device)) {
             throw new IllegalArgumentException("Hardware name " + name + " already refers to "
                     + device.getClass().getSimpleName() + ", not " + deviceType.getSimpleName());

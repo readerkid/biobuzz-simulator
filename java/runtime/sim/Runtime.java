@@ -56,6 +56,10 @@ public final class Runtime {
     private static final double LOADING_ZONE_Y0 = 25.0;
     private static final double LOADING_ZONE_Y1 = 48.0;
     private static final double[][] FLOWERS = {{140, 96}, {48, 140}, {4, 48}, {96, 4}};
+    private static final double[] HIVE_BRACE_X = {47.7, 96.7};
+    private static final double HIVE_BRACE_CENTER_Y = 72.0;
+    private static final double HIVE_BRACE_HALF_LENGTH = 19.5;
+    private static final double HIVE_BRACE_HALF_WIDTH = 0.7;
     private static final double FLOWER_RADIUS = 4.9;
     private static final double FLOWER_STRUCTURE_RADIUS = 4.2;
     private static final double FLOWER_OPENING_RADIUS = 2.6;
@@ -560,13 +564,13 @@ public final class Runtime {
     private boolean overlapsBrace(double testX, double testY, double angle) {
         double cos = Math.cos(angle);
         double sin = Math.sin(angle);
-        for (double braceX : new double[] {47.7, 96.7}) {
+        for (double braceX : HIVE_BRACE_X) {
             double dx = braceX - testX;
-            double dy = 72 - testY;
+            double dy = HIVE_BRACE_CENTER_Y - testY;
             double halfLength = length / 2;
             double halfWidth = width / 2;
-            double braceW = 0.7;
-            double braceL = 19.5;
+            double braceW = HIVE_BRACE_HALF_WIDTH;
+            double braceL = HIVE_BRACE_HALF_LENGTH;
             if (Math.abs(dx) < braceW + Math.abs(cos) * halfLength + Math.abs(sin) * halfWidth
                     && Math.abs(dy) < braceL + Math.abs(sin) * halfLength + Math.abs(cos) * halfWidth
                     && Math.abs(dx * cos + dy * sin) < halfLength + braceW * Math.abs(cos)
@@ -894,21 +898,14 @@ public final class Runtime {
                     entered = true;
                     if (piece.kind == 0) cellPollen++; else cellNectar++;
                     log("Piece entered the hive cell");
-                    if (cellPollen >= 8 || (cellPollen >= 3 && cellNectar >= 3)) {
+                    if (cellShouldTip()) {
                         int spilledPollen = cellPollen, spilledNectar = cellNectar;
-                        int spilled = spilledPollen + spilledNectar;
-                        Location cell = hive;
                         tips++;
                         cellPollen = 0;
                         cellNectar = 0;
                         log("Simulated hive tip (+20)");
+                        spillCellContents(spilledPollen, spilledNectar);
                         enterAvailableNectar();
-                        for (int i = 0; i < spilled; i++) {
-                            int kind = i < spilledNectar ? (red ? 2 : 1) : 0;
-                            double spillX = clamp(cell.x + ((i % 3) - 1) * 8, 2, FIELD - 2);
-                            double spillY = clamp(cell.y + ((i / 3) - 1) * 7, 2, FIELD - 2);
-                            ground.add(new Piece(spillX, spillY, kind));
-                        }
                     }
                 } else if (forwardCrossing && shot != null && !shot.planeCrossed) {
                     shot.planeCrossed = true;
@@ -943,6 +940,118 @@ public final class Runtime {
                 }
             }
         }
+    }
+
+    private boolean cellShouldTip() {
+        return cellPollen >= 8 || (cellPollen >= 3 && cellNectar >= 3);
+    }
+
+    private void spillCellContents(int spilledPollen, int spilledNectar) {
+        int total = spilledPollen + spilledNectar;
+        List<Piece> spilledPieces = new ArrayList<>();
+        // After the tip, the old active CELL is the opposite, downward-facing CELL.
+        int flippedCell = red ? 3 : 1;
+        double originX = HIVE_CELLS[flippedCell * 4];
+        double originY = HIVE_CELLS[flippedCell * 4 + 1];
+        double baseAngle = Math.atan2(HIVE_CELLS[flippedCell * 4 + 2], 0);
+        for (int index = 0; index < total; index++) {
+            int kind = index < spilledNectar ? activeNectarKind : 0;
+            double radius = pieceRadius(kind);
+            double spillX = 0, spillY = 0;
+            boolean placed = false;
+            for (int attempt = 0; attempt < 96 && !placed; attempt++) {
+                double angle = baseAngle + index * 2.399963229728653 + attempt * 0.713;
+                double distance = 4.2 + 1.35 * Math.sqrt(index * 3.0 + attempt);
+                double candidateX = originX + Math.cos(angle) * distance;
+                double candidateY = originY + Math.sin(angle) * distance;
+                if (spillSpotFree(candidateX, candidateY, radius, spilledPieces)) {
+                    spillX = candidateX;
+                    spillY = candidateY;
+                    placed = true;
+                }
+            }
+            if (!placed) {
+                for (double py = radius + 0.75; py <= FIELD - radius - 0.75 && !placed; py += 2.0) {
+                    for (double px = radius + 0.75; px <= FIELD - radius - 0.75; px += 2.0) {
+                        if (spillSpotFree(px, py, radius, spilledPieces)) {
+                            spillX = px;
+                            spillY = py;
+                            placed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!placed) continue;
+            Piece piece = new Piece(spillX, spillY, kind);
+            spilledPieces.add(piece);
+        }
+        ground.addAll(spilledPieces);
+    }
+
+    private boolean spillSpotFree(double px, double py, double radius, List<Piece> pending) {
+        if (px < radius + 0.75 || px > FIELD - radius - 0.75
+                || py < radius + 0.75 || py > FIELD - radius - 0.75) {
+            return false;
+        }
+        if (flowerAt(px, py, FLOWER_STRUCTURE_RADIUS + radius) != null) return false;
+        if (overlapsHiveStructure(px, py, radius)) return false;
+        for (double braceX : HIVE_BRACE_X) {
+            if (Math.abs(px - braceX) <= radius + HIVE_BRACE_HALF_WIDTH
+                    && Math.abs(py - HIVE_BRACE_CENTER_Y) <= HIVE_BRACE_HALF_LENGTH + radius) {
+                return false;
+            }
+        }
+        double dx = px - x, dy = py - y;
+        double cos = Math.cos(yaw), sin = Math.sin(yaw);
+        if (Math.abs(dx * cos + dy * sin) <= length / 2 + radius
+                && Math.abs(-dx * sin + dy * cos) <= width / 2 + radius) {
+            return false;
+        }
+        for (Piece other : ground) {
+            if (Math.hypot(px - other.x, py - other.y)
+                    < radius + pieceRadius(other.kind) + 0.6) return false;
+        }
+        for (Piece other : pending) {
+            if (Math.hypot(px - other.x, py - other.y)
+                    < radius + pieceRadius(other.kind) + 0.6) return false;
+        }
+        return true;
+    }
+
+    private static boolean pointInPolygon(double px, double py, double[][] polygon) {
+        boolean positive = false, negative = false;
+        for (int i = 0; i < polygon.length; i++) {
+            double[] a = polygon[i];
+            double[] b = polygon[(i + 1) % polygon.length];
+            double cross = (b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0]);
+            if (cross > 1e-9) positive = true;
+            else if (cross < -1e-9) negative = true;
+            if (positive && negative) return false;
+        }
+        return true;
+    }
+
+    private static double pointSegmentDistance(double px, double py,
+            double ax, double ay, double bx, double by) {
+        double dx = bx - ax, dy = by - ay;
+        double lengthSquared = dx * dx + dy * dy;
+        double t = lengthSquared > 0
+                ? clamp(((px - ax) * dx + (py - ay) * dy) / lengthSquared, 0, 1) : 0;
+        return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
+    }
+
+    private static boolean overlapsHiveStructure(double px, double py, double radius) {
+        for (double[][] polygon : HIVE_CELL_POLYGONS) {
+            if (pointInPolygon(px, py, polygon)) return true;
+            for (int i = 0; i < polygon.length; i++) {
+                double[] a = polygon[i];
+                double[] b = polygon[(i + 1) % polygon.length];
+                if (pointSegmentDistance(px, py, a[0], a[1], b[0], b[1])
+                        < radius + 0.35) return true;
+            }
+        }
+        return false;
     }
 
     private String phase() {
@@ -1247,6 +1356,7 @@ public final class Runtime {
         try {
             Class<? extends OpMode> type = Class.forName(args[0]).asSubclass(OpMode.class);
             sim.op = type.getDeclaredConstructor().newInstance();
+            sim.op.hardwareMap.setConfiguredNames(Arrays.asList(sim.names));
             if (sim.op instanceof LinearOpMode linear) {
                 sim.log("Autonomous started");
                 linear.runOpMode();

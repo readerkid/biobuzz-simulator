@@ -15,6 +15,10 @@ public class GoBildaPinpointDriver {
         goBILDA_SWINGARM_POD, goBILDA_4_BAR_POD
     }
 
+    public enum DeviceStatus {
+        READY, NOT_READY
+    }
+
     private double worldOriginX, worldOriginY;
     private double reportedOriginX, reportedOriginY;
     private double headingOffset;
@@ -102,5 +106,13 @@ public class GoBildaPinpointDriver {
 
     public double getHeadingVelocity(UnnormalizedAngleUnit unit) {
         return unit.fromRadians(omega);
+    }
+
+    public Pose2D getPosition() {
+        return new Pose2D(DistanceUnit.INCH, x, y, AngleUnit.RADIANS, heading);
+    }
+
+    public DeviceStatus getDeviceStatus() {
+        return DeviceStatus.READY;
     }
 }
