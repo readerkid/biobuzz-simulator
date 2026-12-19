@@ -35,6 +35,10 @@ STATIC = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/assets/main-robot.glb": (ROOT / "assets" / "main-robot.glb", "model/gltf-binary"),
 }
+ALLOWED_HOST_SUFFIXES = (
+    ".agent37.app", ".freebuff.site", ".style.dev",
+    ".pinggy-free.link",
+)
 
 # The desktop runtime uses the team's pure JVM libraries with simulated FTC
 # hardware and Android adapters.
@@ -222,6 +226,13 @@ def start_map(sources):
                                  "headingDeg": float(route_match.group(3))}
                 parent = re.search(r"\bclass\s+" + re.escape(parent.group(1)) + r"\s+extends\s+(\w+)",
                                    parent_source[1])
+        if start is None and "extends TwoFlowerAuto" in source:
+            # TwoFlowerAuto starts square against the end wall, centered on its CELL.
+            blue = re.search(r"isBlue\s*\(\s*\)\s*\{\s*return\s+(true|false)", source)
+            if blue:
+                start = ({"x": 83.0, "y": 135.0, "headingDeg": 270.0}
+                         if blue.group(1) == "true"
+                         else {"x": 57.0, "y": 9.0, "headingDeg": 90.0})
         if start is not None:
             package = re.search(r"(?m)^\s*package\s+([\w.]+)\s*;", source)
             key = f"{package[1]}.{simple}" if package else simple
@@ -353,8 +364,7 @@ class Handler(BaseHTTPRequestHandler):
                     "127.0.0.1", "localhost", "[::1]"}:
             return True
         hostname = host.split(":", 1)[0]
-        if any(hostname.endswith(suffix) for suffix in (
-                ".agent37.app", ".freebuff.site", ".style.dev")):
+        if any(hostname.endswith(suffix) for suffix in ALLOWED_HOST_SUFFIXES):
             return True
         try:
             address = ipaddress.ip_address(hostname)
@@ -374,8 +384,8 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if parsed.netloc.lower() == self.headers.get("Host", "").lower():
             return True
-        return any(parsed.hostname.lower().endswith(suffix) for suffix in (
-            ".agent37.app", ".freebuff.site", ".style.dev"))
+        return any(parsed.hostname.lower().endswith(suffix)
+                   for suffix in ALLOWED_HOST_SUFFIXES)
 
     def do_GET(self):
         if not self.allowed_host():
@@ -389,6 +399,8 @@ class Handler(BaseHTTPRequestHandler):
                 "starts": team_starts(self.server.team),
                 "realtime": bool(self.server.artifacts),
             })
+        elif route == "/healthz":
+            self.reply_json(200, {"ok": True})
         elif route in STATIC:
             file, mime = STATIC[route]
             try:
