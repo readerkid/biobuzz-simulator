@@ -7,6 +7,11 @@ public final class RobotConfig {
     public static final String FRONT_RIGHT_MOTOR = "frontRightMotor";
     public static final String BACK_RIGHT_MOTOR = "backRightMotor";
     public static final String INTAKE_MOTOR = "intake";
+    // Flower intake arm. These values were not in the uploaded OpMode files;
+    // the simulator does not model the arm position, so any valid servo travel works here.
+    public static final String FLOWER_INTAKE_SERVO = "flowerIntake";
+    public static final double FLOWER_INTAKE_UP = 0.75;
+    public static final double FLOWER_INTAKE_DOWN = 0.25;
     public static final String SHOOTER_MOTOR = "shooter";
     public static final int PEDRO_SHOOTER_REDUCTION_PERCENT = 3;
     public static final String TURRET_MOTOR = "turret";
