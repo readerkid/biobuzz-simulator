@@ -26,6 +26,7 @@ final class AutoShooter {
     private double tunedTarget;
     private double trimTicksPerSecond;
     private final ElapsedTime speedTimer = new ElapsedTime();
+    private TeleOpBlocker speedCheck;
     private boolean spinning;
     private final DcMotor turret;
     private final Servo blocker;
@@ -86,8 +87,15 @@ final class AutoShooter {
 
     void spinUp() {
         spinning = true;
+        speedCheck = new TeleOpBlocker();
         speedTimer.reset();
         if (shooter != null) shooter.setEnabled(true);
+    }
+
+    /** For tuned shots, require the same sustained encoder speed as the TeleOp blocker. */
+    boolean readyToFeed(double now) {
+        return spinning && tuningControl != null
+                && speedCheck.shouldOpen(true, tunedTarget, flywheel.getVelocity(), now);
     }
 
     void openBlocker() {
