@@ -100,6 +100,21 @@ public final class SimDcMotor implements DcMotorEx {
         maxTicksPerSecond = ticksPerSecond;
     }
 
+    /**
+     * Apply a configured FTC motor type: encoder resolution and free speed.
+     * Called by the simulator runtime when a motor is created for a role.
+     */
+    public void applyMotorConfiguration(double ticksPerRevolution, double maxTicksPerSecond) {
+        if (!Double.isFinite(ticksPerRevolution) || ticksPerRevolution <= 0) {
+            throw new IllegalArgumentException("Encoder ticks per revolution must be finite and positive");
+        }
+        if (!Double.isFinite(maxTicksPerSecond) || maxTicksPerSecond <= 0) {
+            throw new IllegalArgumentException("Motor speed must be finite and positive");
+        }
+        this.ticksPerRevolution = ticksPerRevolution;
+        this.maxTicksPerSecond = maxTicksPerSecond;
+    }
+
     @Override
     public double commandedPower() {
         if (!enabled || mode == RunMode.STOP_AND_RESET_ENCODER) {

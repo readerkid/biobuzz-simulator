@@ -30,10 +30,24 @@ const HIVE_COLORS = {
   blue: {
     wall: '#3f6ea6', inner: '#152838', rim: '#9bc7ff', highlight: '#c8b1ff',
     mutedWall: '#596d78', mutedInner: '#18241f', mutedRim: '#7f9096',
+    shell: '#2c4c76', shellEdge: '#7fb0e8', shellDeep: '#142a44', innerDeep: '#0a1520',
+    rimBright: '#d3e8ff', rimShade: '#4c7db8', honey: 'rgba(148, 203, 255, .24)',
+    honeyFill: 'rgba(72, 124, 184, .16)', glow: 'rgba(155, 199, 255, .55)',
+    ground: 'rgba(74, 131, 218, .16)',
+    mutedShell: '#39444c', mutedShellEdge: '#6f7f85', mutedShellDeep: '#20282c',
+    mutedInnerDeep: '#0d1214', mutedRimBright: '#b3c0c5', mutedRimShade: '#4c585d',
+    mutedHoney: 'rgba(166, 180, 186, .16)', mutedHoneyFill: 'rgba(90, 104, 110, .10)',
   },
   red: {
     wall: '#98473f', inner: '#2d1b19', rim: '#ff9b8d', highlight: '#c8b1ff',
     mutedWall: '#77605d', mutedInner: '#221b19', mutedRim: '#978782',
+    shell: '#7a352f', shellEdge: '#f08a7d', shellDeep: '#421c19', innerDeep: '#1c0e0c',
+    rimBright: '#ffd3c9', rimShade: '#b25a50', honey: 'rgba(255, 173, 158, .24)',
+    honeyFill: 'rgba(184, 88, 74, .16)', glow: 'rgba(255, 155, 141, .55)',
+    ground: 'rgba(220, 107, 96, .15)',
+    mutedShell: '#4b3f3d', mutedShellEdge: '#847672', mutedShellDeep: '#29211f',
+    mutedInnerDeep: '#140f0e', mutedRimBright: '#c4b3ae', mutedRimShade: '#5c4d49',
+    mutedHoney: 'rgba(200, 180, 174, .15)', mutedHoneyFill: 'rgba(110, 92, 86, .10)',
   },
 };
 
@@ -386,44 +400,340 @@ function drawFlowers(context, project) {
   return strokes;
 }
 
-function addFace(faces, depth, points, baseColor, light, shadeScale = 1) {
+const HIVE_LIGHT = [0.35, -0.45, 0.82];
+
+function hivePalette(alliance, active) {
+  const p = HIVE_COLORS[alliance] ?? HIVE_COLORS.blue;
+  if (active) {
+    return {
+      wall: p.wall, inner: p.inner, innerDeep: p.innerDeep, rim: p.rim,
+      rimBright: p.rimBright, rimShade: p.rimShade, shell: p.shell,
+      shellEdge: p.shellEdge, shellDeep: p.shellDeep, honey: p.honey,
+      honeyFill: p.honeyFill, glow: p.glow, highlight: p.highlight,
+    };
+  }
+  return {
+    wall: p.mutedWall, inner: p.mutedInner, innerDeep: p.mutedInnerDeep,
+    rim: p.mutedRim, rimBright: p.mutedRimBright, rimShade: p.mutedRimShade,
+    shell: p.mutedShell, shellEdge: p.mutedShellEdge, shellDeep: p.mutedShellDeep,
+    honey: p.mutedHoney, honeyFill: p.mutedHoneyFill,
+    glow: 'rgba(160, 178, 186, .30)', highlight: p.highlight,
+  };
+}
+
+function expandProfile(profileSpec, hPad, bottomPad, shoulderPad, peakPad) {
+  return [
+    [-profileSpec.halfWidth - hPad, profileSpec.bottom - bottomPad],
+    [profileSpec.halfWidth + hPad, profileSpec.bottom - bottomPad],
+    [profileSpec.halfWidth + hPad, profileSpec.shoulder + shoulderPad],
+    [0, profileSpec.peak + peakPad],
+    [-profileSpec.halfWidth - hPad, profileSpec.shoulder + shoulderPad],
+  ];
+}
+
+function midpoint(points) {
+  const sum = [0, 0, 0];
+  for (const point of points) {
+    sum[0] += point[0];
+    sum[1] += point[1];
+    sum[2] += point[2];
+  }
+  const count = points.length || 1;
+  return [sum[0] / count, sum[1] / count, sum[2] / count];
+}
+
+function surfaceShade(points, shadeScale = 1) {
   const a = points[0], b = points[1], c = points[2];
   const normal = normalize(cross(subtract(b, a), subtract(c, a)));
-  const shade = clamp((0.56 + 0.44 * Math.abs(dot(normal, light))) * shadeScale, 0.35, 1.25);
-  faces.push({
+  return clamp((0.56 + 0.44 * Math.abs(dot(normal, HIVE_LIGHT))) * shadeScale, 0.32, 1.3);
+}
+
+function addSurface(items, depth, points, baseColor, options = {}) {
+  const shadeScale = options.shadeScale ?? 1;
+  const shade = surfaceShade(points, shadeScale);
+  const item = {
+    solid: options.solid !== false,
     points,
     depth: points.reduce((sum, point) => sum + depth(point), 0) / points.length,
     color: shadeHex(baseColor, shade),
-  });
+    edge: options.edge ?? 'rgba(7, 14, 11, .42)',
+    edgeWidth: options.edgeWidth ?? .9,
+  };
+  if (options.gradient) item.gradient = options.gradient;
+  if (options.decor) item.decor = options.decor;
+  items.push(item);
+  return item;
 }
 
-function drawHiveFrame(context, project) {
-  const metal = 'rgba(168, 186, 174, .55)';
-  const base = 'rgba(128, 146, 135, .32)';
+function drawHoneycomb(context, project, cell, basis, profileSpec, palette, active, options = {}) {
+  const nOffset = options.nOffset ?? (-profileSpec.depth + 0.08);
+  const boundsPad = options.boundsPad ?? 1.5;
+  const radius = 2.1;
+  const columnStep = radius * 1.5;
+  const rowStep = radius * Math.sqrt(3);
+  const halfWidth = profileSpec.halfWidth + boundsPad;
+  const bottom = profileSpec.bottom - boundsPad;
+  const top = profileSpec.peak + boundsPad;
+  const columns = Math.ceil(halfWidth / columnStep);
+  const firstRow = Math.floor(bottom / rowStep);
+  const lastRow = Math.ceil(top / rowStep);
+  context.save();
+  context.lineWidth = active ? 0.85 : 0.7;
+  context.lineJoin = 'round';
+  for (let column = -columns; column <= columns; column++) {
+    const centerH = column * columnStep;
+    const offset = Math.abs(column % 2) ? rowStep / 2 : 0;
+    for (let row = firstRow; row <= lastRow; row++) {
+      const centerK = row * rowStep + offset;
+      context.beginPath();
+      for (let corner = 0; corner < 6; corner++) {
+        const angle = Math.PI / 3 * corner + Math.PI / 6;
+        const [sx, sy] = project(cellPoint(cell, basis,
+          centerH + Math.cos(angle) * radius, centerK + Math.sin(angle) * radius, nOffset));
+        if (corner) context.lineTo(sx, sy); else context.moveTo(sx, sy);
+      }
+      context.closePath();
+      if ((column + row + 6) % 3 === 0) {
+        context.fillStyle = palette.honeyFill;
+        context.fill();
+      }
+      context.strokeStyle = palette.honey;
+      context.stroke();
+    }
+  }
+  context.restore();
+}
+
+function drawHiveGroundShadows(context, project, activeAlliance) {
+  for (const alliance of ['red', 'blue']) {
+    const palette = HIVE_COLORS[alliance];
+    const active = alliance === activeAlliance;
+    for (const cell of HIVE_CELLS[alliance]) {
+      if (active && cell.up) {
+        groundPolygon(context, project, ringPoints(cell.x, cell.y, .025, 21, 32), palette.ground);
+      }
+      groundPolygon(context, project, ringPoints(cell.x, cell.y, .03, 17.5, 30), 'rgba(0, 0, 0, .15)');
+      groundPolygon(context, project, ringPoints(cell.x, cell.y, .035, 13, 28), 'rgba(0, 0, 0, .14)');
+      groundPolygon(context, project, ringPoints(cell.x, cell.y, .04, 8.5, 24), 'rgba(0, 0, 0, .12)');
+    }
+  }
+}
+
+function drawHiveFrame(context, project, depth, scale) {
   const xLeft = 72 - 24.7, xRight = 72 + 24.7;
+  const backY = 72 - 19.5, frontY = 72 + 19.5;
+  const apexY = 72, railZ = 43.95;
+  const metal = '#a7b8ad';
+  const metalDark = shadeHex(metal, .62);
+  const metalMid = shadeHex(metal, .82);
+  const metalLit = '#e4ede4';
+  const dark = 'rgba(5, 11, 8, .62)';
   const strokes = [];
-  const add = (a, b, color, width) => {
-    segment(context, project, a, b, color, width);
-    strokes.push({ a, b, width });
+
+  for (const x of [xLeft, xRight]) {
+    for (const y of [backY, frontY]) {
+      groundPolygon(context, project, ringPoints(x, y, .07, 2.6, 6),
+        'rgba(38, 52, 44, .92)', 'rgba(153, 172, 160, .65)', 1.1);
+      const [fx, fy] = project([x, y, .09]);
+      context.beginPath();
+      context.arc(fx, fy, Math.max(1.4, .36 * scale), 0, Math.PI * 2);
+      context.fillStyle = 'rgba(16, 26, 21, .92)';
+      context.fill();
+      context.beginPath();
+      context.arc(fx, fy, Math.max(.7, .17 * scale), 0, Math.PI * 2);
+      context.fillStyle = 'rgba(196, 212, 202, .82)';
+      context.fill();
+    }
+  }
+
+  const beams = [];
+  const addBeam = (a, b, width) => {
+    beams.push({
+      depth: depth(midpoint([a, b])),
+      draw: () => {
+        segment(context, project, a, b, dark, width + 2.2);
+        segment(context, project, a, b, metalDark, width + .5);
+        segment(context, project, a, b, metal, width * .72);
+        segment(context, project, a, b, metalMid, width * .46);
+        segment(context, project, a, b, metalLit, Math.max(.7, width * .18));
+      },
+    });
+    strokes.push({ a, b, width: width + .3 });
   };
   for (const x of [xLeft, xRight]) {
-    add([x, 72 - 19.5, 0], [x, 72, 43.95], metal, 2);
-    add([x, 72 + 19.5, 0], [x, 72, 43.95], metal, 2);
-    add([x, 72 - 19.5, 0], [x, 72 + 19.5, 0], base, 1.2);
+    const backFoot = [x, backY, 0.05], frontFoot = [x, frontY, 0.05], apex = [x, apexY, railZ];
+    addBeam(backFoot, frontFoot, 1.7);
+    addBeam(backFoot, apex, 2.8);
+    addBeam(frontFoot, apex, 2.8);
+    const braceBack = backFoot.map((value, axis) => value + (apex[axis] - value) * .48);
+    const braceFront = frontFoot.map((value, axis) => value + (apex[axis] - value) * .48);
+    addBeam(braceBack, braceFront, 1.35);
   }
-  add([xLeft, 72, 43.95], [xRight, 72, 43.95], metal, 2.2);
-  add([xLeft, 72, 43.95], [xRight, 72, 43.95], 'rgba(200, 214, 204, .30)', .8);
+  addBeam([xLeft, apexY, railZ], [xRight, apexY, railZ], 3.6);
+  beams.sort((a, b) => b.depth - a.depth);
+  for (const beam of beams) beam.draw();
+
+  for (const x of [xLeft, xRight]) {
+    const [ax, ay] = project([x, apexY, railZ]);
+    const radius = clamp(.5 * scale, 1.6, 3.2);
+    context.beginPath();
+    context.arc(ax, ay, radius, 0, Math.PI * 2);
+    context.fillStyle = 'rgba(7, 14, 10, .85)';
+    context.fill();
+    context.beginPath();
+    context.arc(ax, ay, radius * .58, 0, Math.PI * 2);
+    context.fillStyle = 'rgba(226, 238, 228, .88)';
+    context.fill();
+  }
   return strokes;
 }
 
+function drawPill(context, x, y, text, palette, small = false) {
+  context.save();
+  context.font = small ? '700 10px system-ui, sans-serif' : '800 11px system-ui, sans-serif';
+  const width = context.measureText(text).width + (small ? 12 : 18);
+  const height = small ? 17 : 21;
+  roundRectPath(context, x - width / 2, y, width, height, height / 2);
+  context.fillStyle = 'rgba(7, 15, 12, .9)';
+  context.fill();
+  context.strokeStyle = small ? 'rgba(158, 176, 168, .55)' : palette.rim;
+  context.lineWidth = small ? .9 : 1.1;
+  context.stroke();
+  context.fillStyle = small ? 'rgba(211, 224, 216, .82)' : palette.rimBright;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(text, x, y + height / 2 + .5);
+  context.restore();
+}
+
+function drawHiveLabels(context, project, opening, info, frame, activeAlliance) {
+  const top = project(cellPoint(info.cell, info.basis, 0, info.profile.peak + 1.4, 0.16));
+  const isOwn = info.alliance === activeAlliance;
+  const pollen = info.active && isOwn
+    ? (Number.isFinite(frame?.cellPollen) ? frame.cellPollen : 0) : 0;
+  const nectar = info.active && isOwn
+    ? (Number.isFinite(frame?.cellNectar) ? frame.cellNectar : (frame?.tips ? 0 : 3)) : 3;
+  if (info.active) {
+    drawPill(context, top[0], top[1] - 46, `${pollen}P · ${nectar}N`, info.palette, false);
+    label(context, `HIVE CELL · ${Math.round(opening.height)} in · ${Math.round(opening.tiltDegrees)}°`,
+      top[0], top[1] - 9, info.palette.rim, '800 11px system-ui, sans-serif', 'center');
+  } else {
+    drawPill(context, top[0], top[1] - 22, `${nectar}N`, info.palette, true);
+  }
+}
+
+function drawHiveFrontDetails(context, project, info, scale) {
+  const { front, outer, shellFront, palette, active } = info;
+  const trace = (points) => {
+    context.beginPath();
+    points.forEach((point, index) => {
+      const [x, y] = project(point);
+      if (index) context.lineTo(x, y); else context.moveTo(x, y);
+    });
+    context.closePath();
+  };
+  context.save();
+  context.lineJoin = 'round';
+  trace(shellFront);
+  context.strokeStyle = palette.shellEdge;
+  context.globalAlpha = active ? .55 : .30;
+  context.lineWidth = active ? 1.25 : 1;
+  context.stroke();
+  context.globalAlpha = 1;
+  trace(outer);
+  context.strokeStyle = palette.rimBright;
+  context.globalAlpha = active ? .92 : .55;
+  context.lineWidth = active ? 1.7 : 1.15;
+  context.stroke();
+  context.globalAlpha = 1;
+  if (active) {
+    context.save();
+    context.shadowColor = palette.highlight;
+    context.shadowBlur = 14;
+    trace(front);
+    context.strokeStyle = palette.highlight;
+    context.lineWidth = 2.8;
+    context.stroke();
+    context.restore();
+    trace(front);
+    context.strokeStyle = palette.rimBright;
+    context.globalAlpha = .7;
+    context.lineWidth = 1.1;
+    context.stroke();
+    context.globalAlpha = 1;
+  }
+  const radius = clamp(0.42 * scale, 1.5, 3.3);
+  outer.forEach((point) => {
+    const [x, y] = project(point);
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fillStyle = 'rgba(5, 11, 8, .7)';
+    context.fill();
+    context.beginPath();
+    context.arc(x, y, radius * .65, 0, Math.PI * 2);
+    context.fillStyle = palette.rimBright;
+    context.fill();
+    context.beginPath();
+    context.arc(x - radius * .2, y - radius * .22, radius * .22, 0, Math.PI * 2);
+    context.fillStyle = 'rgba(255, 255, 255, .8)';
+    context.fill();
+  });
+  context.restore();
+}
+
+function drawHiveBackDetails(context, project, info, scale) {
+  const { shellBack, palette, active } = info;
+  const trace = () => {
+    context.beginPath();
+    shellBack.forEach((point, index) => {
+      const [x, y] = project(point);
+      if (index) context.lineTo(x, y); else context.moveTo(x, y);
+    });
+    context.closePath();
+  };
+  context.save();
+  context.lineJoin = 'round';
+  if (active) {
+    trace();
+    context.shadowColor = palette.glow;
+    context.shadowBlur = 15;
+    context.strokeStyle = palette.glow;
+    context.lineWidth = 2.6;
+    context.stroke();
+    context.shadowBlur = 0;
+  }
+  trace();
+  context.strokeStyle = palette.shellEdge;
+  context.globalAlpha = active ? .75 : .38;
+  context.lineWidth = active ? 1.5 : 1.05;
+  context.stroke();
+  context.globalAlpha = 1;
+  const radius = clamp(0.42 * scale, 1.5, 3.3);
+  shellBack.forEach((point) => {
+    const [x, y] = project(point);
+    context.beginPath();
+    context.arc(x, y, radius, 0, Math.PI * 2);
+    context.fillStyle = 'rgba(5, 11, 8, .7)';
+    context.fill();
+    context.beginPath();
+    context.arc(x, y, radius * .65, 0, Math.PI * 2);
+    context.fillStyle = palette.shellEdge;
+    context.fill();
+    context.beginPath();
+    context.arc(x - radius * .2, y - radius * .22, radius * .22, 0, Math.PI * 2);
+    context.fillStyle = 'rgba(255, 255, 255, .55)';
+    context.fill();
+  });
+  context.restore();
+}
+
 function drawHives(context, project, depth, frame, settings, opening, scale) {
-  const strokes = drawHiveFrame(context, project);
   const activeAlliance = settings?.alliance === 'red' ? 'red' : 'blue';
-  const light = normalize([.35, -.45, .82]);
-  const faces = [];
+  drawHiveGroundShadows(context, project, activeAlliance);
+  const strokes = drawHiveFrame(context, project, depth, scale);
+  const items = [];
   const cellInfo = [];
   for (const alliance of ['red', 'blue']) {
-    const palette = HIVE_COLORS[alliance];
     const swing = alliance === activeAlliance ? hiveSwingAngle(frame, alliance) : 0;
     const cells = rotatedHiveCells(alliance, swing);
     const activeIndex = hiveActiveIndex(frame);
@@ -434,67 +744,182 @@ function drawHives(context, project, depth, frame, settings, opening, scale) {
       const geometry = cell;
       const profileSpec = active ? opening : CELL_PROFILE;
       const basis = cellBasis(geometry);
+      const palette = hivePalette(alliance, active);
       const profile = openingProfile(profileSpec);
-      const outerProfile = [
-        [-profileSpec.halfWidth - 0.75, profileSpec.bottom - 0.72],
-        [profileSpec.halfWidth + 0.75, profileSpec.bottom - 0.72],
-        [profileSpec.halfWidth + 0.75, profileSpec.shoulder + 0.55],
-        [0, profileSpec.peak + 0.92],
-        [-profileSpec.halfWidth - 0.75, profileSpec.shoulder + 0.55],
-      ];
+      const outerProfile = expandProfile(profileSpec, 0.75, 0.72, 0.55, 0.92);
+      const shellProfile = expandProfile(profileSpec, 2.2, 2.0, 1.6, 2.5);
       const front = profile.map(([h, k]) => cellPoint(geometry, basis, h, k, 0.06));
       const outer = outerProfile.map(([h, k]) => cellPoint(geometry, basis, h, k, 0.16));
+      const shellFront = shellProfile.map(([h, k]) => cellPoint(geometry, basis, h, k, 0.10));
       const back = profile.map(([h, k]) => cellPoint(geometry, basis, h, k, -profileSpec.depth));
-      const wallColor = active ? palette.wall : palette.mutedWall;
-      const innerColor = active ? palette.inner : palette.mutedInner;
-      const rimColor = active ? palette.rim : palette.mutedRim;
-      addFace(faces, depth, back, innerColor, light, .9);
+      const shellBack = shellProfile.map(([h, k]) =>
+        cellPoint(geometry, basis, h, k, -profileSpec.depth - 0.04));
+      const frontCenter = cellPoint(geometry, basis, 0, 0, 0.16);
+      const backCenter = cellPoint(geometry, basis, 0, 0, -profileSpec.depth - 0.04);
+      const frontFacing = depth(frontCenter) < depth(backCenter);
+      const firstItem = items.length;
+      const wallScale = active ? 1 : .78;
+      const shellScale = active ? 1 : .8;
+
+      addSurface(items, depth, shellBack, palette.shellDeep, {
+        shadeScale: .85,
+        edge: 'rgba(5, 10, 8, .5)',
+        edgeWidth: 1,
+        gradient: {
+          from: midpoint([shellBack[2], shellBack[3], shellBack[4]]),
+          to: midpoint([shellBack[0], shellBack[1]]),
+          colorFrom: shadeHex(palette.shellDeep, 1.18),
+          colorTo: shadeHex(palette.shellDeep, .62),
+        },
+        decor: !frontFacing ? (ctx) => {
+          ctx.save();
+          ctx.beginPath();
+          shellBack.forEach((point, index) => {
+            const [sx, sy] = project(point);
+            if (index) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy);
+          });
+          ctx.closePath();
+          ctx.clip();
+          drawHoneycomb(ctx, project, geometry, basis, profileSpec, palette, active, {
+            nOffset: -profileSpec.depth - 0.09, boundsPad: 2.4,
+          });
+          ctx.restore();
+        } : undefined,
+      });
+      addSurface(items, depth, back, palette.inner, {
+        shadeScale: 1,
+        edge: 'rgba(5, 10, 8, .55)',
+        gradient: {
+          from: midpoint([back[2], back[3], back[4]]),
+          to: midpoint([back[0], back[1]]),
+          colorFrom: shadeHex(palette.inner, 1.12),
+          colorTo: palette.innerDeep,
+        },
+        decor: frontFacing ? (ctx) => {
+          ctx.save();
+          ctx.beginPath();
+          back.forEach((point, index) => {
+            const [sx, sy] = project(point);
+            if (index) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy);
+          });
+          ctx.closePath();
+          ctx.clip();
+          drawHoneycomb(ctx, project, geometry, basis, profileSpec, palette, active);
+          ctx.restore();
+        } : undefined,
+      });
       for (let index = 0; index < 5; index++) {
         const next = (index + 1) % 5;
-        addFace(faces, depth, [front[index], front[next], back[next], back[index]], wallColor, light, active ? 1 : .72);
-        addFace(faces, depth, [outer[index], outer[next], front[next], front[index]], rimColor, light, active ? 1.08 : .78);
+        const wallPoints = [front[index], front[next], back[next], back[index]];
+        const wallShade = surfaceShade(wallPoints, wallScale);
+        addSurface(items, depth, wallPoints, palette.wall, {
+          shadeScale: wallScale,
+          edge: 'rgba(5, 10, 8, .5)',
+          gradient: {
+            from: midpoint([front[index], front[next]]),
+            to: midpoint([back[index], back[next]]),
+            colorFrom: shadeHex(palette.wall, clamp(wallShade * 1.25, .3, 1.35)),
+            colorTo: shadeHex(palette.wall, clamp(wallShade * 0.34, .18, 1.0)),
+          },
+        });
+        const rimPoints = [outer[index], outer[next], front[next], front[index]];
+        const rimShade = surfaceShade(rimPoints, active ? 1.12 : .85);
+        addSurface(items, depth, rimPoints, palette.rim, {
+          shadeScale: active ? 1.12 : .85,
+          edge: active ? 'rgba(255, 255, 255, .16)' : 'rgba(6, 12, 10, .4)',
+          edgeWidth: .85,
+          gradient: {
+            from: midpoint([outer[index], outer[next]]),
+            to: midpoint([front[index], front[next]]),
+            colorFrom: shadeHex(palette.rimBright, clamp(rimShade * 1.05, .4, 1.25)),
+            colorTo: shadeHex(palette.rimShade, clamp(rimShade * .95, .3, 1.2)),
+          },
+        });
+        const shellRingPoints = [shellFront[index], shellFront[next], outer[next], outer[index]];
+        const ringShade = surfaceShade(shellRingPoints, shellScale);
+        addSurface(items, depth, shellRingPoints, palette.shell, {
+          shadeScale: shellScale,
+          edge: 'rgba(6, 12, 9, .45)',
+          gradient: {
+            from: midpoint([outer[index], outer[next]]),
+            to: midpoint([shellFront[index], shellFront[next]]),
+            colorFrom: shadeHex(palette.shellEdge, clamp(ringShade * .95, .3, 1.15)),
+            colorTo: shadeHex(palette.shell, clamp(ringShade * .82, .25, 1.1)),
+          },
+        });
+        const sidePoints = [shellFront[index], shellFront[next], shellBack[next], shellBack[index]];
+        const sideShade = surfaceShade(sidePoints, shellScale);
+        addSurface(items, depth, sidePoints, palette.shell, {
+          shadeScale: shellScale,
+          edge: 'rgba(5, 10, 8, .5)',
+          gradient: {
+            from: midpoint([shellFront[index], shellFront[next]]),
+            to: midpoint([shellBack[index], shellBack[next]]),
+            colorFrom: shadeHex(palette.shell, clamp(sideShade, .25, 1.25)),
+            colorTo: shadeHex(palette.shellDeep, clamp(sideShade * .75, .3, 1.05)),
+          },
+        });
       }
-      cellInfo.push({ cell: geometry, up, active, alliance, basis, front, palette, profile: profileSpec });
+      const info = {
+        cell: geometry, up, active, alliance, basis, front, outer, shellFront,
+        shellBack, palette, profile: profileSpec, frontFacing,
+      };
+      cellInfo.push(info);
+      if (up) {
+        addCellContents(items, depth, project, geometry, basis, alliance, frame,
+          alliance === activeAlliance, scale, profileSpec);
+      }
+      const cellFaces = items.slice(firstItem).filter((item) => item.solid);
+      const nearest = cellFaces.reduce((min, item) => Math.min(min, item.depth), Infinity);
+      if (frontFacing) {
+        items.push({
+          depth: nearest - 0.05,
+          draw: (ctx) => drawHiveFrontDetails(ctx, project, info, scale),
+        });
+      } else {
+        items.push({
+          depth: nearest - 0.05,
+          draw: (ctx) => drawHiveBackDetails(ctx, project, info, scale),
+        });
+      }
     }
   }
-  faces.sort((a, b) => b.depth - a.depth);
-  for (const face of faces) {
+
+  items.sort((a, b) => b.depth - a.depth);
+  for (const item of items) {
+    if (item.draw) {
+      item.draw(context);
+      continue;
+    }
     context.beginPath();
-    face.points.forEach((point, index) => {
+    item.points.forEach((point, index) => {
       const [sx, sy] = project(point);
       if (index) context.lineTo(sx, sy); else context.moveTo(sx, sy);
     });
     context.closePath();
-    context.fillStyle = face.color;
+    if (item.gradient) {
+      const [fx, fy] = project(item.gradient.from);
+      const [tx, ty] = project(item.gradient.to);
+      const gradient = context.createLinearGradient(fx, fy, tx, ty);
+      gradient.addColorStop(0, item.gradient.colorFrom);
+      gradient.addColorStop(1, item.gradient.colorTo);
+      context.fillStyle = gradient;
+    } else {
+      context.fillStyle = item.color;
+    }
     context.fill();
-    context.strokeStyle = 'rgba(7, 14, 11, .42)';
-    context.lineWidth = .9;
+    context.strokeStyle = item.edge;
+    context.lineWidth = item.edgeWidth;
     context.stroke();
+    if (item.decor) item.decor(context);
   }
   for (const info of cellInfo) {
-    if (info.active) {
-      context.save();
-      context.shadowColor = info.palette.highlight;
-      context.shadowBlur = 12;
-      context.beginPath();
-      info.front.forEach((point, index) => {
-        const [sx, sy] = project(point);
-        if (index) context.lineTo(sx, sy); else context.moveTo(sx, sy);
-      });
-      context.closePath();
-      context.strokeStyle = info.palette.highlight;
-      context.lineWidth = 2.8;
-      context.lineJoin = 'round';
-      context.stroke();
-      context.restore();
-      const top = project(cellPoint(info.cell, info.basis, 0, info.profile.peak + 1.4, 0.16));
-      label(context, `HIVE CELL · ${Math.round(opening.height)} in · ${Math.round(opening.tiltDegrees)}°`,
-        top[0], top[1] - 10, info.palette.rim, '800 11px system-ui, sans-serif', 'center');
-    }
-    if (info.up) drawCellContents(context, project, info.cell, info.basis, info.alliance, frame,
-      info.alliance === activeAlliance, scale, info.profile);
+    if (info.up) drawHiveLabels(context, project, opening, info, frame, activeAlliance);
   }
-  return { faces: faces.map((face) => face.points), strokes };
+  return {
+    faces: items.filter((item) => item.solid).map((item) => item.points),
+    strokes,
+  };
 }
 
 function clipOccluders(occluders, camera, width, height, anchor, spanInches) {
@@ -530,7 +955,8 @@ function clipOccluders(occluders, camera, width, height, anchor, spanInches) {
   return new Float32Array(vertices);
 }
 
-function drawCellContents(context, project, cell, basis, alliance, frame, isOwn, scale, profile = CELL_PROFILE) {
+function addCellContents(items, depth, project, cell, basis, alliance, frame, isOwn, scale,
+    profile = CELL_PROFILE) {
   const pollen = isOwn ? (Number.isFinite(frame?.cellPollen) ? frame.cellPollen : 0) : 0;
   const nectar = isOwn
     ? (Number.isFinite(frame?.cellNectar) ? frame.cellNectar : (frame?.tips ? 0 : 3))
@@ -550,7 +976,10 @@ function drawCellContents(context, project, cell, basis, alliance, frame, isOwn,
     const point = cellPoint(cell, basis, h, k, -profile.depth + 2.0);
     const [sx, sy] = project(point);
     const radius = Math.max(2.3, PIECE_RADII[kind] * scale * 1.08);
-    drawSphere(context, sx, sy, radius, kind);
+    items.push({
+      depth: depth(point),
+      draw: (context) => drawSphere(context, sx, sy, radius, kind),
+    });
   });
 }
 

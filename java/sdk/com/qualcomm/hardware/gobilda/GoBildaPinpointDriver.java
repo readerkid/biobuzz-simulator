@@ -16,7 +16,13 @@ public class GoBildaPinpointDriver {
     }
 
     public enum DeviceStatus {
-        READY, NOT_READY
+        NOT_READY, READY, CALIBRATING, FAULT_NO_PODS_DETECTED,
+        FAULT_X_POD_NOT_DETECTED, FAULT_Y_POD_NOT_DETECTED,
+        FAULT_IMU_RUNAWAY, FAULT_BAD_READ
+    }
+
+    public DeviceStatus getDeviceStatus() {
+        return DeviceStatus.READY;
     }
 
     private double worldOriginX, worldOriginY;
@@ -110,9 +116,5 @@ public class GoBildaPinpointDriver {
 
     public Pose2D getPosition() {
         return new Pose2D(DistanceUnit.INCH, x, y, AngleUnit.RADIANS, heading);
-    }
-
-    public DeviceStatus getDeviceStatus() {
-        return DeviceStatus.READY;
     }
 }

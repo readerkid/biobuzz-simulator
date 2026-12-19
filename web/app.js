@@ -19,11 +19,35 @@ const pieceColors = ['#ffd760', '#72baff', '#ff8e7d'];
 const pollenDiameter = 2.85;
 const metersPerInch = .0254;
 const devices = [
-  ['Front left', 'frontLeft'], ['Front right', 'frontRight'],
-  ['Back left', 'backLeft'], ['Back right', 'backRight'],
-  ['Turret', 'turret'], ['Hood servo', 'hood'],
-  ['Intake motor', 'intake'], ['Shooter motor', 'shooter'], ['Feed servo', 'feeder'],
+  ['Front left', 'frontLeft', 'drive'], ['Front right', 'frontRight', 'drive'],
+  ['Back left', 'backLeft', 'drive'], ['Back right', 'backRight', 'drive'],
+  ['Turret', 'turret', 'motor'], ['Hood', 'hood', 'servo'],
+  ['Intake', 'intake', 'motor'], ['Shooter', 'shooter', 'motor'], ['Feed', 'feeder', 'servo'],
 ];
+const genericNames = ['frontLeft', 'frontRight', 'backLeft', 'backRight', 'turret', 'hood', 'intake', 'shooter', 'feeder'];
+const teamNames = ['frontLeftMotor', 'frontRightMotor', 'backLeftMotor', 'backRightMotor', 'turret', 'shooterSize', 'intake', 'shooter', 'blocker'];
+const teamOrientations = '-+-+++-++';
+const orientationDefaults = '+++++++++';
+const motorPresets = [
+  { id: 'gobilda312', label: 'goBILDA 312 RPM (default)', short: 'goBILDA 312 RPM', rpm: 312, ticks: 537.7 },
+  { id: 'gobilda435', label: 'goBILDA 435 RPM', short: 'goBILDA 435 RPM', rpm: 435, ticks: 384.5 },
+  { id: 'gobilda223', label: 'goBILDA 223 RPM', short: 'goBILDA 223 RPM', rpm: 223, ticks: 751.8 },
+  { id: 'gobilda117', label: 'goBILDA 117 RPM', short: 'goBILDA 117 RPM', rpm: 117, ticks: 1425.1 },
+  { id: 'gobilda60', label: 'goBILDA 60 RPM', short: 'goBILDA 60 RPM', rpm: 60, ticks: 2786.2 },
+  { id: 'gobilda1150', label: 'goBILDA 1150 RPM', short: 'goBILDA 1150 RPM', rpm: 1150, ticks: 145.1 },
+  { id: 'gobilda1620', label: 'goBILDA 1620 RPM', short: 'goBILDA 1620 RPM', rpm: 1620, ticks: 103.8 },
+  { id: 'revhd20', label: 'REV HD Hex 20:1 (300 RPM)', short: 'REV HD Hex 20:1', rpm: 300, ticks: 560 },
+  { id: 'revhd40', label: 'REV HD Hex 40:1 (150 RPM)', short: 'REV HD Hex 40:1', rpm: 150, ticks: 1120 },
+  { id: 'revcorehex', label: 'REV Core Hex (125 RPM)', short: 'REV Core Hex', rpm: 125, ticks: 288 },
+  { id: 'neverest20', label: 'NeveRest Orbital 20 (344 RPM)', short: 'NeveRest Orbital 20', rpm: 344, ticks: 537.6 },
+  { id: 'custom', label: 'Custom motor…', short: 'Custom motor', rpm: NaN, ticks: NaN },
+];
+const motorPresetById = new Map(motorPresets.map((preset) => [preset.id, preset]));
+const DEFAULT_MOTOR_TYPE = 'gobilda312';
+const DRIVE_REFERENCE_RPM = 312.44;
+const HARDWARE_STORAGE_KEY = 'biobuzz.hardware.v1';
+const MOTOR_ROLE = [true, true, true, true, true, false, true, true, false];
+const layoutShort = { x: 'Mecanum X', o: 'Mecanum O', tank: 'Tank' };
 const cadRoleLabels = {
   chassis: 'Fixed', wheel: 'Wheel (shared)', frontLeft: 'Front left motor', frontRight: 'Front right motor',
   backLeft: 'Back left motor', backRight: 'Back right motor', intake: 'Intake motor',
@@ -41,7 +65,12 @@ const importedRolePatterns = [
   ['hood', /hood/], ['vision', /limelight|camera/],
 ];
 const names = [];
-const signs = [];
+const orientations = [];
+const typeSelects = devices.map(() => null);
+const customRpmInputs = devices.map(() => null);
+const customTicksInputs = devices.map(() => null);
+const customBoxes = devices.map(() => null);
+let hardwareLocked = false;
 const mirror = ([x, y]) => [size - x, size - y];
 const blueLoading = [132, 25, 12, 23];
 const flowers = [[140, 96], [48, 140], [4, 48], [96, 4]];
@@ -61,6 +90,8 @@ let cadModel;
 let mapping = Object.create(null);
 let modelRequest = 0;
 let mainRobotTop;
+let modelPreviewKey = '';
+let modelPreviewModel = null;
 let fieldView = '3d';
 const defaultView3d = { azimuth: -55 * Math.PI / 180, elevation: 30 * Math.PI / 180, zoom: 1, panX: 0, panY: 0, panZ: 0 };
 const view3d = { ...defaultView3d };
@@ -96,16 +127,25 @@ function extractRouteStart(source) {
   return match ? { x: Number(match[1]), y: Number(match[2]), headingDeg: Number(match[3]) } : null;
 }
 
+function importedFile(simple, packageName) {
+  const named = files.filter((entry) => entry.name === simple + '.java');
+  if (packageName === undefined) return named[0] ?? null;
+  return named.find((entry) =>
+    (entry.source.match(/^\s*package\s+([\w.]+)\s*;/m)?.[1] ?? '') === packageName) ?? named[0] ?? null;
+}
+
 function importedStart() {
-  const simple = opmode.value.split('.').at(-1);
-  const file = files.find((entry) => entry.name === simple + '.java');
+  const full = opmode.value;
+  const simple = full.split('.').at(-1);
+  const packageName = full.includes('.') ? full.slice(0, -(simple.length + 1)) : '';
+  const file = importedFile(simple, packageName);
   if (!file) return null;
   let source = file.source;
   const direct = extractStart(source);
   if (direct) return direct;
   const routeNames = [...source.matchAll(/new\s+(\w+)\s*\(\s*\)/g)].map((match) => match[1]);
   for (const routeName of routeNames) {
-    const route = files.find((entry) => entry.name === routeName + '.java');
+    const route = importedFile(routeName, packageName) ?? importedFile(routeName);
     if (route) {
       const routeStart = extractRouteStart(route.source);
       if (routeStart) return routeStart;
@@ -115,7 +155,7 @@ function importedStart() {
   let parent = source.match(/\bclass\s+\w+\s+extends\s+(\w+)/);
   while (parent && !seen.has(parent[1])) {
     seen.add(parent[1]);
-    const parentFile = files.find((entry) => entry.name === parent[1] + '.java');
+    const parentFile = importedFile(parent[1]);
     if (!parentFile) break;
     const parentStart = extractStart(parentFile.source) || extractRouteStart(parentFile.source);
     if (parentStart) return parentStart;
@@ -126,7 +166,8 @@ function importedStart() {
 
 function currentStart() {
   if (!opmode.value) return null;
-  if (files.length) return importedStart();
+  // Imported files that borrow a TeamCode helper can still use the TeamCode start.
+  if (files.length) return importedStart() ?? session?.starts?.[opmode.value] ?? null;
   return session?.starts?.[opmode.value] ?? null;
 }
 
@@ -172,32 +213,486 @@ function element(tag, options = {}) {
   return result;
 }
 
-for (const [index, [label, defaultName]] of devices.entries()) {
-  const input = element('input', { type: 'text', value: defaultName, maxLength: 64 });
-  input.setAttribute('aria-label', label + ' hardware name');
-  names.push(input);
-  const row = element('div', { className: 'device' });
-  row.append(element('span', { textContent: label }), input);
-  if (index < 4) {
-    const direction = element('select');
-    direction.setAttribute('aria-label', label + ' mounting sign');
-    direction.append(new Option('+', '+'), new Option('−', '-'));
-    row.append(direction);
-    signs.push(direction);
+function buildHardwareRows() {
+  const container = byId('device-names');
+  container.replaceChildren();
+  let group = null;
+  for (const [index, [label, defaultName, kind]] of devices.entries()) {
+    if (index === 0 || index === 4) {
+      group = element('div', { className: 'hw-group' });
+      group.append(element('h3', { textContent: index === 0 ? 'Drive motors' : 'Mechanisms' }));
+      container.append(group);
+    }
+    const roleLabel = kind === 'servo' ? label + ' servo' : label;
+    const row = element('div', { className: 'device-row' });
+    row.dataset.role = String(index);
+    const top = element('div', { className: 'device-top' });
+    top.append(element('span', { className: 'device-label', textContent: label }));
+    if (kind === 'servo') top.append(element('span', { className: 'device-tag', textContent: 'Servo' }));
+    const orientation = element('select', { className: 'orientation' });
+    orientation.append(new Option('Normal (+)', '+'), new Option('Reversed (−)', '-'));
+    orientation.value = '+';
+    orientation.setAttribute('aria-label', roleLabel + ' orientation');
+    orientation.title = 'Choose Reversed if the OpMode reverses this motor, so + still drives forward.';
+    orientations.push(orientation);
+    top.append(orientation);
+
+    const controls = element('div', { className: kind === 'servo' ? 'device-controls single' : 'device-controls' });
+    const input = element('input', { type: 'text', value: defaultName, maxLength: 64, className: 'device-name' });
+    input.setAttribute('aria-label', roleLabel + ' hardware name');
+    names.push(input);
+    controls.append(input);
+    row.append(top, controls);
+
+    if (kind !== 'servo') {
+      const type = element('select', { className: 'motor-type' });
+      for (const preset of motorPresets) type.append(new Option(preset.label, preset.id));
+      type.value = DEFAULT_MOTOR_TYPE;
+      type.dataset.previous = DEFAULT_MOTOR_TYPE;
+      type.setAttribute('aria-label', label + ' motor type');
+      typeSelects[index] = type;
+      controls.append(type);
+
+      const custom = element('div', { className: 'custom-motor' });
+      custom.hidden = true;
+      const rpmLabel = element('label', { textContent: 'RPM' });
+      const rpmInput = element('input', { type: 'number', step: 'any', min: '0.1', max: '12000', value: '312', required: true, className: 'custom-rpm' });
+      rpmInput.setAttribute('aria-label', label + ' custom motor RPM');
+      rpmLabel.append(rpmInput);
+      const ticksLabel = element('label', { textContent: 'Encoder ticks / rev' });
+      const ticksInput = element('input', { type: 'number', step: 'any', min: '1', max: '100000', value: '537.7', required: true, className: 'custom-ticks' });
+      ticksInput.setAttribute('aria-label', label + ' custom motor encoder ticks per rev');
+      ticksLabel.append(ticksInput);
+      custom.append(rpmLabel, ticksLabel);
+      customRpmInputs[index] = rpmInput;
+      customTicksInputs[index] = ticksInput;
+      customBoxes[index] = custom;
+      row.append(custom);
+    }
+    updateTypeTitle(index);
+    group.append(row);
   }
-  byId('device-names').append(row);
 }
 
+function buildDriveTypeSelect() {
+  const select = byId('drive-motor-type');
+  select.replaceChildren();
+  for (const preset of motorPresets) select.append(new Option(preset.label, preset.id));
+  const mixed = new Option('Mixed (per wheel)', 'mixed');
+  mixed.disabled = true;
+  select.append(mixed);
+  select.value = DEFAULT_MOTOR_TYPE;
+}
+
+function formatMotorNumber(value) {
+  return String(Number(Number(value).toFixed(4)));
+}
+
+function parseMotorType(value) {
+  if (typeof value !== 'string') return null;
+  if (value !== 'custom' && motorPresetById.has(value)) return { id: value };
+  const match = value.match(/^custom:(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/);
+  if (match) {
+    const rpm = Number(match[1]);
+    const ticks = Number(match[2]);
+    if (Number.isFinite(rpm) && rpm > 0 && rpm <= 12000 &&
+        Number.isFinite(ticks) && ticks > 0 && ticks <= 100000 &&
+        (rpm * ticks / 60) <= 1000000) {
+      return { id: 'custom', rpm, ticks };
+    }
+  }
+  return null;
+}
+
+function customMotorValue(index) {
+  const rpm = customRpmInputs[index]?.valueAsNumber;
+  const ticks = customTicksInputs[index]?.valueAsNumber;
+  if (!Number.isFinite(rpm) || rpm <= 0 || rpm > 12000 ||
+      !Number.isFinite(ticks) || ticks <= 0 || ticks > 100000 ||
+      (rpm * ticks / 60) > 1000000) return '';
+  return 'custom:' + formatMotorNumber(rpm) + ':' + formatMotorNumber(ticks);
+}
+
+function motorTypeValue(index) {
+  const select = typeSelects[index];
+  if (!select) return '';
+  return select.value === 'custom' ? customMotorValue(index) : select.value;
+}
+
+function updateTypeTitle(index) {
+  const select = typeSelects[index];
+  if (!select) return;
+  if (select.value === 'custom') {
+    select.title = 'Enter the motor free speed in RPM and encoder counts per output revolution.';
+    return;
+  }
+  const preset = motorPresetById.get(select.value);
+  select.title = preset ? preset.rpm + ' RPM · ' + preset.ticks + ' ticks per rev' : '';
+}
+
+function ensureCustomDefaults(index, preset) {
+  if (!preset || !Number.isFinite(preset.rpm) || !Number.isFinite(preset.ticks)) return;
+  customRpmInputs[index].value = String(preset.rpm);
+  customTicksInputs[index].value = String(preset.ticks);
+}
+
+function motorInfoFor(index) {
+  const select = typeSelects[index];
+  if (!select) return null;
+  if (select.value === 'custom') {
+    const rpm = customRpmInputs[index].valueAsNumber;
+    const ticks = customTicksInputs[index].valueAsNumber;
+    return { id: 'custom', short: 'Custom motor',
+      rpm: Number.isFinite(rpm) && rpm > 0 ? rpm : NaN,
+      ticks: Number.isFinite(ticks) && ticks > 0 ? ticks : NaN };
+  }
+  return motorPresetById.get(select.value) ?? null;
+}
+
+function syncDriveBulk() {
+  const values = [0, 1, 2, 3].map((index) => motorTypeValue(index));
+  const select = byId('drive-motor-type');
+  if (!values[0] || !values.every((value) => value === values[0])) {
+    select.value = 'mixed';
+  } else {
+    select.value = typeSelects[0].value === 'custom' ? 'custom' : typeSelects[0].value;
+  }
+}
+
+function updateHardwareSummary() {
+  const drive = [0, 1, 2, 3].map(motorInfoFor);
+  const values = [0, 1, 2, 3].map((index) => motorTypeValue(index));
+  const same = Boolean(values[0]) && values.every((value) => value === values[0]);
+  const layout = layoutShort[byId('wheel-layout').value] ?? layoutShort.x;
+  let driveLabel;
+  if (same) {
+    const entry = drive[0];
+    if (entry?.id === 'custom') {
+      driveLabel = Number.isFinite(entry.rpm) ? '4× Custom (' + formatMotorNumber(entry.rpm) + ' RPM)' : '4× Custom motor';
+    } else {
+      driveLabel = '4× ' + (entry?.short ?? 'goBILDA 312 RPM');
+    }
+  } else {
+    driveLabel = 'Mixed drive motors';
+  }
+  const rpms = drive.map((entry) => entry?.rpm).filter(Number.isFinite);
+  const average = rpms.length ? rpms.reduce((sum, rpm) => sum + rpm, 0) / rpms.length : NaN;
+  const speed = 60 * average / DRIVE_REFERENCE_RPM;
+  byId('hardware-summary').textContent = driveLabel + ' · ' +
+    (Number.isFinite(speed) ? '~' + Math.round(speed) + ' in/s drive' : 'speed —') + ' · ' + layout;
+}
+
+function getHardwareState() {
+  return {
+    names: names.map((input) => input.value.trim()),
+    motorTypes: devices.map((_, index) => typeSelects[index] ? motorTypeValue(index) : ''),
+    orientations: orientations.map((select) => select.value).join(''),
+    wheelLayout: byId('wheel-layout').value,
+    feederOpensLow: byId('feeder-position').value === 'low',
+    pollenPortrait: byId('pollen-portrait').value === 'pollen',
+    width: byId('width').valueAsNumber,
+    length: byId('length').valueAsNumber,
+  };
+}
+
+function applyHardwareState(state) {
+  const source = state && typeof state === 'object' ? state : {};
+  names.forEach((input, index) => {
+    const value = Array.isArray(source.names) && typeof source.names[index] === 'string' && source.names[index].trim()
+      ? source.names[index].trim().slice(0, 64) : genericNames[index];
+    input.value = value;
+    input.setCustomValidity('');
+  });
+  for (let index = 0; index < devices.length; index++) {
+    if (!typeSelects[index]) continue;
+    const parsed = parseMotorType(Array.isArray(source.motorTypes) ? source.motorTypes[index] : DEFAULT_MOTOR_TYPE)
+      ?? { id: DEFAULT_MOTOR_TYPE };
+    typeSelects[index].value = parsed.id;
+    typeSelects[index].dataset.previous = parsed.id;
+    if (parsed.id === 'custom') {
+      customRpmInputs[index].value = String(parsed.rpm ?? 312);
+      customTicksInputs[index].value = String(parsed.ticks ?? 537.7);
+    } else {
+      const preset = motorPresetById.get(parsed.id);
+      customRpmInputs[index].value = String(preset?.rpm ?? 312);
+      customTicksInputs[index].value = String(preset?.ticks ?? 537.7);
+    }
+    customRpmInputs[index].setCustomValidity('');
+    customTicksInputs[index].setCustomValidity('');
+    customBoxes[index].hidden = parsed.id !== 'custom';
+    updateTypeTitle(index);
+  }
+  const orientationString = typeof source.orientations === 'string' && /^[+-]{9}$/.test(source.orientations)
+    ? source.orientations : orientationDefaults;
+  orientations.forEach((select, index) => { select.value = orientationString[index]; });
+  byId('wheel-layout').value = ['x', 'o', 'tank'].includes(source.wheelLayout) ? source.wheelLayout : 'x';
+  byId('feeder-position').value = source.feederOpensLow === true ? 'low' : 'high';
+  byId('pollen-portrait').value = source.pollenPortrait === true ? 'pollen' : 'hive';
+  const width = Number(source.width);
+  const length = Number(source.length);
+  if (Number.isFinite(width) && width >= 8 && width <= 24) byId('width').value = String(width);
+  if (Number.isFinite(length) && length >= 8 && length <= 24) byId('length').value = String(length);
+  syncDriveBulk();
+  updateHardwareSummary();
+}
+
+function clearSavedHardware() {
+  try { localStorage.removeItem(HARDWARE_STORAGE_KEY); } catch { /* Storage can be disabled. */ }
+}
+
+function restoreSavedHardware() {
+  let raw;
+  try { raw = localStorage.getItem(HARDWARE_STORAGE_KEY); } catch { return false; }
+  if (!raw) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    const valid = Boolean(parsed) && typeof parsed === 'object' && !Array.isArray(parsed) &&
+      Array.isArray(parsed.names) && parsed.names.length === 9 &&
+      !parsed.names.some((name) => typeof name !== 'string' || !/^[\w .-]{1,64}$/.test(name.trim())) &&
+      new Set(parsed.names.map((name) => name.trim())).size === 9 &&
+      Array.isArray(parsed.motorTypes) && parsed.motorTypes.length === 9 &&
+      devices.every((_, index) => !MOTOR_ROLE[index] || parseMotorType(parsed.motorTypes[index])) &&
+      typeof parsed.orientations === 'string' && /^[+-]{9}$/.test(parsed.orientations) &&
+      ['x', 'o', 'tank'].includes(parsed.wheelLayout) &&
+      typeof parsed.feederOpensLow === 'boolean' && typeof parsed.pollenPortrait === 'boolean' &&
+      Number.isFinite(parsed.width) && parsed.width >= 8 && parsed.width <= 24 &&
+      Number.isFinite(parsed.length) && parsed.length >= 8 && parsed.length <= 24;
+    if (!valid) {
+      clearSavedHardware();
+      return false;
+    }
+    applyHardwareState(parsed);
+    return true;
+  } catch {
+    clearSavedHardware();
+    return false;
+  }
+}
+
+function persistHardware() {
+  hardwareLocked = true;
+  const state = getHardwareState();
+  if (state.names.some((name) => !/^[\w .-]{1,64}$/.test(name)) || new Set(state.names).size !== 9) return;
+  if (state.motorTypes.some((value, index) => MOTOR_ROLE[index] && !parseMotorType(value))) return;
+  if (!Number.isFinite(state.width) || state.width < 8 || state.width > 24 ||
+      !Number.isFinite(state.length) || state.length < 8 || state.length > 24) return;
+  try {
+    localStorage.setItem(HARDWARE_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Storage can be disabled in private contexts; the controls still work.
+  }
+}
+
+function teamHardwareState() {
+  return {
+    names: teamNames,
+    motorTypes: devices.map((_, index) => MOTOR_ROLE[index] ? DEFAULT_MOTOR_TYPE : ''),
+    orientations: teamOrientations,
+    wheelLayout: 'x',
+    feederOpensLow: true,
+    pollenPortrait: true,
+    width: 18,
+    length: 18,
+  };
+}
+
+function applyTeamHardware() {
+  applyHardwareState(teamHardwareState());
+}
+
+function applyGenericHardware() {
+  applyHardwareState({
+    names: genericNames,
+    motorTypes: devices.map((_, index) => MOTOR_ROLE[index] ? DEFAULT_MOTOR_TYPE : ''),
+    orientations: orientationDefaults,
+    wheelLayout: 'x',
+    feederOpensLow: false,
+    pollenPortrait: false,
+    width: 18,
+    length: 18,
+  });
+}
+
+function applyBulkDriveType(value) {
+  if (value === 'mixed' || !motorPresetById.has(value)) {
+    syncDriveBulk();
+    return;
+  }
+  if (value === 'custom') {
+    let rpm = 312;
+    let ticks = 537.7;
+    const existingCustom = [0, 1, 2, 3].find((index) => typeSelects[index].value === 'custom');
+    if (existingCustom !== undefined) {
+      const customRpm = customRpmInputs[existingCustom].valueAsNumber;
+      const customTicks = customTicksInputs[existingCustom].valueAsNumber;
+      if (Number.isFinite(customRpm) && customRpm > 0 && Number.isFinite(customTicks) && customTicks > 0) {
+        rpm = customRpm;
+        ticks = customTicks;
+      }
+    } else {
+      const firstPreset = motorPresetById.get(typeSelects[0].value);
+      if (firstPreset) { rpm = firstPreset.rpm; ticks = firstPreset.ticks; }
+    }
+    for (const index of [0, 1, 2, 3]) {
+      const select = typeSelects[index];
+      if (select.value !== 'custom') {
+        customRpmInputs[index].value = String(rpm);
+        customTicksInputs[index].value = String(ticks);
+      }
+      select.value = 'custom';
+      select.dataset.previous = 'custom';
+      customBoxes[index].hidden = false;
+      updateTypeTitle(index);
+    }
+  } else {
+    for (const index of [0, 1, 2, 3]) {
+      const select = typeSelects[index];
+      select.value = value;
+      select.dataset.previous = value;
+      customBoxes[index].hidden = true;
+      updateTypeTitle(index);
+    }
+  }
+  syncDriveBulk();
+  updateHardwareSummary();
+}
+
+function handleRowTypeChange(index, select) {
+  const oldType = select.dataset.previous || DEFAULT_MOTOR_TYPE;
+  const newType = select.value;
+  if (newType === 'custom' && oldType !== 'custom') {
+    ensureCustomDefaults(index, motorPresetById.get(oldType));
+  }
+  select.dataset.previous = newType;
+  customBoxes[index].hidden = newType !== 'custom';
+  updateTypeTitle(index);
+  syncDriveBulk();
+  updateHardwareSummary();
+}
+
+function validateHardwareBeforeRun() {
+  const seen = new Set();
+  for (const input of names) {
+    input.setCustomValidity('');
+    const value = input.value.trim();
+    let message = '';
+    if (!/^[\w .-]{1,64}$/.test(value)) {
+      message = 'Use 1–64 letters, numbers, spaces, dots, dashes or underscores.';
+    } else if (seen.has(value)) {
+      message = 'Each hardware name must be different.';
+    }
+    if (message) {
+      input.setCustomValidity(message);
+      return input;
+    }
+    seen.add(value);
+  }
+  for (let index = 0; index < devices.length; index++) {
+    if (!typeSelects[index] || typeSelects[index].value !== 'custom') continue;
+    for (const input of [customRpmInputs[index], customTicksInputs[index]]) {
+      if (!input) continue;
+      input.setCustomValidity('');
+      if (!input.validity.valid) {
+        if (input.validity.valueMissing) input.setCustomValidity('Enter a custom motor value.');
+        else if (input.validity.rangeUnderflow) input.setCustomValidity('Enter a number greater than 0.');
+        else if (input.validity.rangeOverflow) input.setCustomValidity('This value is too large.');
+        else if (input.validity.badInput) input.setCustomValidity('Enter a number.');
+        return input;
+      }
+      const value = input.valueAsNumber;
+      if (!Number.isFinite(value) || value <= 0) {
+        input.setCustomValidity('Enter a number greater than 0.');
+        return input;
+      }
+    }
+    const rpm = customRpmInputs[index].valueAsNumber;
+    const ticks = customTicksInputs[index].valueAsNumber;
+    if (Number.isFinite(rpm) && Number.isFinite(ticks) && (rpm * ticks / 60) > 1000000) {
+      customTicksInputs[index].setCustomValidity(
+        'RPM × ticks per revolution must give at most 1,000,000 ticks/s.');
+      return customTicksInputs[index];
+    }
+  }
+  return null;
+}
+
+buildHardwareRows();
+buildDriveTypeSelect();
+
+byId('drive-motor-type').addEventListener('change', (event) => {
+  applyBulkDriveType(event.target.value);
+  persistHardware();
+  clearReplay(Boolean(replay));
+});
+byId('wheel-layout').addEventListener('change', () => {
+  updateHardwareSummary();
+  persistHardware();
+  clearReplay(Boolean(replay));
+});
+for (const id of ['feeder-position', 'pollen-portrait']) {
+  byId(id).addEventListener('change', () => {
+    persistHardware();
+    clearReplay();
+  });
+}
+byId('team-defaults').addEventListener('click', () => {
+  applyTeamHardware();
+  persistHardware();
+  updateStartWarning();
+  clearReplay();
+});
+byId('generic-defaults').addEventListener('click', () => {
+  applyGenericHardware();
+  persistHardware();
+  updateStartWarning();
+  clearReplay();
+});
+byId('device-names').addEventListener('change', (event) => {
+  const target = event.target;
+  if (typeof target.setCustomValidity === 'function') target.setCustomValidity('');
+  if (target.classList.contains('device-name')) {
+    target.value = target.value.trim();
+  } else if (target.classList.contains('motor-type')) {
+    const index = Number(target.closest('.device-row')?.dataset.role);
+    if (Number.isInteger(index) && devices[index]) handleRowTypeChange(index, target);
+  } else if (target.classList.contains('custom-rpm') || target.classList.contains('custom-ticks')) {
+    const index = Number(target.closest('.device-row')?.dataset.role);
+    if (Number.isInteger(index) && devices[index]) updateTypeTitle(index);
+    syncDriveBulk();
+    updateHardwareSummary();
+  } else if (!target.classList.contains('orientation')) {
+    return;
+  }
+  persistHardware();
+  clearReplay(Boolean(replay));
+});
+byId('device-names').addEventListener('input', (event) => {
+  const target = event.target;
+  if (target.classList.contains('device-name')) {
+    target.setCustomValidity('');
+  } else if (target.classList.contains('custom-rpm') || target.classList.contains('custom-ticks')) {
+    target.setCustomValidity('');
+    const index = Number(target.closest('.device-row')?.dataset.role);
+    if (Number.isInteger(index) && devices[index]) updateTypeTitle(index);
+    syncDriveBulk();
+    updateHardwareSummary();
+  }
+});
+
 function getSettings() {
+  const orientationString = orientations.map((select) => select.value).join('');
   return {
     alliance: byId('alliance').value,
     x: byId('x').valueAsNumber, y: byId('y').valueAsNumber,
     heading: byId('heading').valueAsNumber, width: byId('width').valueAsNumber,
     length: byId('length').valueAsNumber, names: names.map((input) => input.value.trim()),
-    polarity: signs.map((input) => input.value).join(''),
-    intakePolarity: Number(byId('intake-polarity').value),
+    polarity: orientationString.slice(0, 4),
+    intakePolarity: orientationString[6] === '-' ? -1 : 1,
     feederOpensLow: byId('feeder-position').value === 'low',
     pollenPortrait: byId('pollen-portrait').value === 'pollen',
+    orientations: orientationString,
+    motorTypes: devices.map((_, index) => typeSelects[index] ? motorTypeValue(index) : ''),
+    wheelLayout: byId('wheel-layout').value,
   };
 }
 
@@ -238,7 +733,7 @@ function stopPlayback() {
   play.setAttribute('aria-label', 'Play replay');
 }
 
-function clearReplay() {
+function clearReplay(redraw = true) {
   stopPlayback();
   replay = null;
   pointer = 0;
@@ -251,7 +746,7 @@ function clearReplay() {
   byId('breakdown').textContent = 'Score breakdown —';
   byId('log').textContent = 'Run an OpMode to see telemetry, field events and Java diagnostics.';
   showStatus('READY');
-  draw();
+  if (redraw) draw();
 }
 
 function updateOpModes() {
@@ -271,16 +766,7 @@ function updateOpModes() {
   byId('refresh-team').hidden = Boolean(files.length);
   if (opmode.value !== configuredOpMode) {
     const setup = byId('opmode-setup');
-    const name = opmode.value.split('.').at(-1);
-    if (name === 'PedroPollenShootAndPark') {
-      const hardware = ['frontLeftMotor', 'frontRightMotor', 'backLeftMotor', 'backRightMotor',
-        'turret', 'shooterSize', 'intake', 'shooter', 'blocker'];
-      names.forEach((input, i) => { input.value = hardware[i]; });
-      signs.forEach((input, i) => { input.value = i % 2 === 0 ? '-' : '+'; });
-      byId('intake-polarity').value = '-1';
-      byId('feeder-position').value = 'low';
-      byId('pollen-portrait').value = 'pollen';
-    }
+    if (!files.length && !hardwareLocked) applyTeamHardware();
     const start = currentStart();
     const option = byId('preset-opmode');
     if (start) {
@@ -324,8 +810,8 @@ byId('code').addEventListener('change', async ({ target }) => {
   if (!selected.length) return;
   target.value = '';
   try {
-    if (selected.length > 50 || selected.reduce((sum, file) => sum + file.size, 0) > 2_500_000) {
-      throw new Error('Choose up to 50 Java sources totaling under 2.5 MB.');
+    if (selected.length > 100 || selected.reduce((sum, file) => sum + file.size, 0) > 2_500_000) {
+      throw new Error('Choose up to 100 Java sources totaling under 2.5 MB.');
     }
     files = await Promise.all(selected.map(async (file) => ({ name: file.name, source: await file.text() })));
     importedClasses = files.flatMap(({ source, name }) => {
@@ -335,8 +821,12 @@ byId('code').addEventListener('change', async ({ target }) => {
       const packageName = source.match(/^\s*package\s+([\w.]+)\s*;/m)?.[1];
       return [packageName ? packageName + '.' + simple : simple];
     });
-    byId('code-hint').textContent = importedClasses.length ?
-      files.length + ' Java source file(s) selected. Only run Java you trust.' :
+    const fileCount = files.length;
+    const classCount = importedClasses.length;
+    byId('code-hint').textContent = classCount ?
+      fileCount + ' Java source file' + (fileCount === 1 ? '' : 's') + ' selected · ' +
+      classCount + ' autonomous class' + (classCount === 1 ? '' : 'es') +
+      '. Only run Java you trust.' :
       'No @Autonomous class found. Include the OpMode’s .java file with its helpers.';
     updateOpModes();
     clearReplay();
@@ -381,6 +871,7 @@ for (const id of ['alliance', 'preset', 'length']) {
     applyPreset();
     updateStartWarning();
     clearReplay();
+    if (id === 'length') persistHardware();
   });
 }
 for (const id of ['x', 'y', 'heading', 'width']) {
@@ -388,6 +879,7 @@ for (const id of ['x', 'y', 'heading', 'width']) {
     if (id !== 'width') byId('preset').value = 'custom';
     updateStartWarning();
     clearReplay();
+    if (id === 'width') persistHardware();
   });
 }
 for (const id of ['x', 'y', 'heading']) {
@@ -408,6 +900,13 @@ run.addEventListener('click', async () => {
     byId(invalid).focus();
     return;
   }
+  const invalidHardware = validateHardwareBeforeRun();
+  if (invalidHardware) {
+    byId('hardware').open = true;
+    invalidHardware.reportValidity();
+    invalidHardware.focus();
+    return;
+  }
   clearReplay();
   submitted = true;
   updateOpModes();
@@ -416,11 +915,20 @@ run.addEventListener('click', async () => {
     ? 'Running Java. Pedro and Ivy use real-time timers, so this can take about 30 seconds.'
     : 'Running Java…';
   try {
-    const response = await fetch('/api/run', {
+    // A server restart makes the page's old session token stale. Refresh it once.
+    const send = () => fetch('/api/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Simulator-Session': session.token },
       body: JSON.stringify({ className: opmode.value, settings, files }),
     });
+    let response = await send();
+    if (response.status === 403) {
+      const refreshed = await fetch('/api/session');
+      if (refreshed.ok) {
+        session = await refreshed.json();
+        response = await send();
+      }
+    }
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
     replay = data;
@@ -680,32 +1188,88 @@ function drawHiveOpeningTop(alliance, active, countLabel, flipped = false) {
     points.forEach(([x, canvasY], index) => index ? ctx.lineTo(x, canvasY) : ctx.moveTo(x, canvasY));
     ctx.closePath();
   };
+  const activeFill = blue ? ['rgba(120, 178, 245, .34)', 'rgba(57, 103, 166, .16)'] : ['rgba(245, 142, 128, .32)', 'rgba(150, 66, 58, .16)'];
+  const fill = active ? activeFill : ['rgba(120, 134, 128, .16)', 'rgba(76, 90, 84, .08)'];
+  const ys = [...front, ...back].map(([, y]) => y);
+  const top = Math.min(...ys);
+  const bottom = Math.max(...ys);
+  // Soft shadow under the cell and a shaded tunnel shell.
+  ctx.save();
+  ctx.translate(0, 1.15);
   trace(back);
-  ctx.fillStyle = active ? (blue ? 'rgba(102, 158, 226, .22)' : 'rgba(224, 112, 98, .22)') : 'rgba(100, 112, 108, .12)';
+  ctx.fillStyle = 'rgba(4, 10, 8, .28)';
   ctx.fill();
-  ctx.strokeStyle = active ? (blue ? 'rgba(143, 199, 255, .45)' : 'rgba(255, 154, 145, .45)') : 'rgba(160, 170, 165, .35)';
-  ctx.lineWidth = .35;
+  ctx.restore();
+  trace(back);
+  const shellGradient = ctx.createLinearGradient(0, top, 0, bottom);
+  shellGradient.addColorStop(0, fill[0]);
+  shellGradient.addColorStop(1, fill[1]);
+  ctx.fillStyle = shellGradient;
+  ctx.fill();
+  ctx.strokeStyle = active ? (blue ? 'rgba(157, 208, 255, .58)' : 'rgba(255, 165, 152, .58)') : 'rgba(160, 170, 165, .35)';
+  ctx.lineWidth = active ? .5 : .35;
   ctx.stroke();
+  // Tunnel walls between the back wall and the front rim.
   for (let i = 0; i < 5; i++) {
     const next = (i + 1) % 5;
     ctx.beginPath();
     ctx.moveTo(front[i][0], front[i][1]);
     ctx.lineTo(back[i][0], back[i][1]);
     ctx.lineTo(back[next][0], back[next][1]);
-    ctx.strokeStyle = active ? 'rgba(189, 165, 255, .38)' : 'rgba(140, 150, 146, .24)';
+    ctx.moveTo(front[i][0], front[i][1]);
+    ctx.lineTo(front[next][0], front[next][1]);
+    ctx.lineTo(back[next][0], back[next][1]);
+    ctx.strokeStyle = active ? 'rgba(198, 178, 255, .42)' : 'rgba(140, 150, 146, .24)';
+    ctx.lineWidth = .3;
+    ctx.stroke();
+  }
+  // Small honeycomb accents inside the opening.
+  ctx.save();
+  ctx.globalAlpha = active ? .5 : .28;
+  const hexagons = [[cx - 5.2, size - cy + 2.1], [cx + 5.2, size - cy + 2.1], [cx, size - cy - 3.1]];
+  for (const [hx, hy] of hexagons) {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const angle = Math.PI / 6 + i * Math.PI / 3;
+      const px = hx + Math.cos(angle) * 2.15;
+      const py = hy + Math.sin(angle) * 2.15;
+      if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = active ? (blue ? '#b9dcff' : '#ffd0c8') : 'rgba(190, 200, 195, .55)';
+    ctx.lineWidth = .3;
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Front rim with a soft halo when active.
+  trace(front);
+  const frontGradient = ctx.createLinearGradient(0, top, 0, bottom);
+  frontGradient.addColorStop(0, active ? (blue ? 'rgba(118, 176, 242, .30)' : 'rgba(240, 136, 122, .30)') : 'rgba(96, 110, 105, .14)');
+  frontGradient.addColorStop(1, active ? (blue ? 'rgba(58, 108, 174, .18)' : 'rgba(156, 72, 64, .18)') : 'rgba(74, 88, 83, .08)');
+  ctx.fillStyle = frontGradient;
+  ctx.fill();
+  if (active) {
+    trace(front);
+    ctx.strokeStyle = blue ? 'rgba(200, 177, 255, .28)' : 'rgba(255, 196, 188, .28)';
+    ctx.lineWidth = 2.4;
     ctx.stroke();
   }
   trace(front);
-  ctx.fillStyle = active ? (blue ? 'rgba(104, 160, 230, .18)' : 'rgba(225, 115, 100, .18)') : 'rgba(90, 104, 99, .10)';
-  ctx.fill();
-  ctx.strokeStyle = active ? '#c8b1ff' : 'rgba(160, 150, 178, .55)';
-  ctx.lineWidth = active ? .75 : .45;
+  ctx.strokeStyle = active ? '#d3bcff' : 'rgba(160, 150, 178, .6)';
+  ctx.lineWidth = active ? .85 : .45;
   ctx.stroke();
+  for (const [px, py] of front) {
+    disk(ctx, px, py, active ? .62 : .45, active ? (blue ? '#d7eaff' : '#ffe2dc') : 'rgba(190, 198, 192, .6)');
+  }
   ctx.save();
-  ctx.fillStyle = active ? (blue ? '#cfe4ff' : '#ffe0da') : 'rgba(210, 200, 220, .65)';
-  ctx.font = active ? '700 2.2px system-ui' : '600 2px system-ui';
+  ctx.font = active ? '800 2.3px system-ui' : '700 2px system-ui';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(5, 11, 8, .88)';
+  ctx.lineWidth = active ? 1.15 : .9;
+  ctx.strokeText(countLabel, cx, size - cy);
+  ctx.fillStyle = active ? (blue ? '#e3f1ff' : '#ffe8e3') : 'rgba(216, 208, 224, .78)';
   ctx.fillText(countLabel, cx, size - cy);
   ctx.restore();
 }
@@ -898,18 +1462,29 @@ function draw() {
     drawField(frame, settings);
   }
   const orbit = radians(Number(byId('orbit').value));
-  modelCtx.clearRect(0, 0, robot.width, robot.height);
-  if (cadModel) {
-    const [frontLeft, frontRight, backLeft, backRight] = frame.wheelAngles ?? Array(4).fill(frame.wheelAngle);
-    drawCad(modelCtx, cadModel, {
-      yaw: orbit, mapping, sourceColors: Boolean(mainRobotTop), positions: {
-        wheel: frame.wheelAngle, frontLeft, frontRight, backLeft, backRight, intake: frame.intakeAngle,
-        shooter: frame.shooterAngle, feeder: frame.feederOpen ? .62 : 0,
-        turret: frame.turret, hood: frame.hood >= .5 ? .45 : 0,
-      },
-    });
-  } else {
-    drawGeneric(frame, orbit);
+  const wheelAngles = frame.wheelAngles ?? Array(4).fill(frame.wheelAngle);
+  const previewKey = [
+    orbit, Boolean(mainRobotTop),
+    cadModel ? cadModel.parts.map((part) => mapping[part.id] ?? '').join(',') : '',
+    frame.wheelAngle, ...wheelAngles, frame.intakeAngle, frame.shooterAngle,
+    frame.shooter > .32 ? 1 : 0, frame.feederOpen ? 1 : 0, frame.turret, frame.hood >= .5 ? 1 : 0,
+  ].join('|');
+  if (previewKey !== modelPreviewKey || cadModel !== modelPreviewModel) {
+    modelPreviewKey = previewKey;
+    modelPreviewModel = cadModel;
+    modelCtx.clearRect(0, 0, robot.width, robot.height);
+    if (cadModel) {
+      const [frontLeft, frontRight, backLeft, backRight] = wheelAngles;
+      drawCad(modelCtx, cadModel, {
+        yaw: orbit, mapping, sourceColors: Boolean(mainRobotTop), positions: {
+          wheel: frame.wheelAngle, frontLeft, frontRight, backLeft, backRight, intake: frame.intakeAngle,
+          shooter: frame.shooterAngle, feeder: frame.feederOpen ? .62 : 0,
+          turret: frame.turret, hood: frame.hood >= .5 ? .45 : 0,
+        },
+      });
+    } else {
+      drawGeneric(frame, orbit);
+    }
   }
   const phase = frame.phase ?? (frame.t <= 30 ? 'AUTO' : frame.t < 38 ? 'TRANSITION' : 'TELEOP');
   byId('time').textContent = phase + ' ' + frame.t.toFixed(1).padStart(5, '0') + ' s';
@@ -1018,6 +1593,8 @@ field3d.addEventListener('keydown', (event) => {
   draw();
 });
 
+if (restoreSavedHardware()) hardwareLocked = true;
+updateHardwareSummary();
 draw();
 loadSession();
 showMainRobot();

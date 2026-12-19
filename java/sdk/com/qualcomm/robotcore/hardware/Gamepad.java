@@ -10,6 +10,7 @@ public class Gamepad {
     public boolean start, back, guide, options, share, ps, touchpad;
 
     public void copy(Gamepad other) {
+        if (other == null) return;
         left_stick_x = other.left_stick_x;
         left_stick_y = other.left_stick_y;
         right_stick_x = other.right_stick_x;

@@ -60,21 +60,36 @@
           </div>
           <p class="hint" id="opmode-setup" hidden></p>
           <p class="hint start-warning" id="start-warning" role="alert" hidden></p>
-          <details id="hardware">
-            <summary>Hardware configuration</summary>
-            <p class="hint">Match these names to your hardwareMap calls. Reverse a wheel’s mounting sign if your OpMode reverses that motor.</p>
+        </div>
+      </section>
+      <section class="panel hardware-panel" aria-labelledby="hardware-title">
+        <div class="panel-head">
+          <div><h2 id="hardware-title">Hardware configuration</h2><div class="muted" id="hardware-summary">4× goBILDA 312 RPM · ~60 in/s drive · Mecanum X</div></div>
+          <button type="button" id="team-defaults" class="small" title="Use this team's device names, motor types and mounting directions">Team defaults</button>
+        </div>
+        <details id="hardware" class="hardware-details">
+          <summary><span>Device names, motor types &amp; mounting</span><span class="chev" aria-hidden="true">▾</span></summary>
+          <div class="panel-body hardware-body">
+            <p class="hint">Match these names to your <code>hardwareMap</code> calls. Motor type sets speed and encoder ticks. Choose <strong>Reversed</strong> if the OpMode reverses that motor with <code>setDirection</code>, so forward commands still drive forward.</p>
+            <div class="hardware-selects">
+              <label for="drive-motor-type">Drive motor type<select id="drive-motor-type"></select></label>
+              <label for="wheel-layout">Drive wheel layout<select id="wheel-layout"><option value="x">Mecanum X (standard)</option><option value="o">Mecanum O (strafe flipped)</option><option value="tank">Tank / no strafing</option></select></label>
+            </div>
             <div id="device-names"></div>
             <div class="setup-grid">
-              <label>Intake mounting sign<select id="intake-polarity"><option value="1">+</option><option value="-1">−</option></select></label>
-              <label>Feed servo opens at<select id="feeder-position"><option value="high">High position</option><option value="low">Low position</option></select></label>
-              <label>Limelight target<select id="pollen-portrait"><option value="hive">Hive tags</option><option value="pollen">Pollen in portrait (pipeline 0)</option></select></label>
+              <label for="feeder-position">Feed servo opens at<select id="feeder-position"><option value="high">High position</option><option value="low">Low position</option></select></label>
+              <label for="pollen-portrait">Limelight target<select id="pollen-portrait"><option value="hive">Hive tags</option><option value="pollen">Pollen in portrait (pipeline 0)</option></select></label>
             </div>
             <div class="setup-grid">
-              <label>Width (in)<input id="width" type="number" step="any" required min="8" max="24" value="18"></label>
-              <label>Length (in)<input id="length" type="number" step="any" required min="8" max="24" value="18"></label>
+              <label for="width">Width (in)<input id="width" type="number" step="any" required min="8" max="24" value="18"></label>
+              <label for="length">Length (in)<input id="length" type="number" step="any" required min="8" max="24" value="18"></label>
             </div>
-          </details>
-        </div>
+            <div class="file-row hardware-actions">
+              <button type="button" id="generic-defaults" class="small" title="Use generic device names and normal motor directions">Generic defaults</button>
+              <span class="hint inline-hint">Team defaults uses this team's names and directions.</span>
+            </div>
+          </div>
+        </details>
       </section>
       <section class="panel robot-panel" aria-labelledby="robot-title">
         <div class="panel-head"><div><h2 id="robot-title">Robot model</h2><div class="muted" id="model-name">Generic mecanum</div></div><label class="file-button" for="cad">Import CAD</label><input id="cad" type="file" accept=".stl,.obj,.glb"></div>

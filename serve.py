@@ -49,6 +49,54 @@ PEDRO_LIBRARIES = (
     ("com.pedropathing.ivy", "pedro", "1.1.1", "aar"),
 )
 
+DEFAULT_MOTOR_TYPE = "gobilda312"
+PREDEFINED_MOTOR_TYPES = {
+    "gobilda312", "gobilda435", "gobilda223", "gobilda117", "gobilda60",
+    "gobilda1150", "gobilda1620", "revhd20", "revhd40", "revcorehex", "neverest20",
+}
+# Device role order: FL, FR, BL, BR, turret, hood, intake, shooter, feeder.
+MOTOR_ROLES = {0, 1, 2, 3, 4, 6, 7}
+WHEEL_LAYOUTS = {"x", "o", "tank"}
+CUSTOM_MOTOR = re.compile(r"custom:(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)")
+
+
+def normalize_motor_types(raw):
+    if raw is None:
+        return [DEFAULT_MOTOR_TYPE if index in MOTOR_ROLES else "-" for index in range(9)]
+    if not isinstance(raw, list) or len(raw) != 9:
+        raise ValueError("Provide a motor type for nine devices.")
+    normalized = []
+    for index, value in enumerate(raw):
+        if index not in MOTOR_ROLES:
+            normalized.append("-")
+            continue
+        if value is None or value == "":
+            value = DEFAULT_MOTOR_TYPE
+        if not isinstance(value, str):
+            raise ValueError("Invalid motor type.")
+        value = value.strip()
+        if value in PREDEFINED_MOTOR_TYPES:
+            normalized.append(value)
+            continue
+        match = CUSTOM_MOTOR.fullmatch(value)
+        if not match:
+            raise ValueError("Unknown motor type: " + value[:40])
+        rpm = float(match.group(1))
+        ticks = float(match.group(2))
+        if not 0 < rpm <= 12000:
+            raise ValueError("Custom motor RPM must be greater than 0 and at most 12000.")
+        if not 0 < ticks <= 100000:
+            raise ValueError(
+                "Custom motor encoder ticks per revolution must be greater than 0 "
+                "and at most 100000."
+            )
+        if rpm * ticks / 60 > 1_000_000:
+            raise ValueError(
+                "Custom motor RPM times ticks per revolution must give at most 1,000,000 ticks/s."
+            )
+        normalized.append(f"custom:{match.group(1)}:{match.group(2)}")
+    return normalized
+
 
 def desktop_artifacts(project, gradle_home):
     declarations = {}
@@ -246,6 +294,13 @@ def team_starts(team):
     return start_map(sources)
 
 
+def readable_java_errors(errors, work, import_roots, team):
+    for root in import_roots:
+        errors = errors.replace(str(root) + os.sep, "")
+    errors = errors.replace(str(team) + os.sep, "TeamCode/")
+    return errors.replace(str(work) + os.sep, "").strip()
+
+
 def run_auto(request, team, artifacts=()):
     settings = request["settings"]
     names = settings["names"]
@@ -253,19 +308,33 @@ def run_auto(request, team, artifacts=()):
         not isinstance(name, str) or not re.fullmatch(r"[\w .-]{1,64}", name) for name in names
     ):
         raise ValueError("Enter nine distinct hardware names with no commas.")
-    polarity = settings["polarity"]
-    if not re.fullmatch(r"[+-]{4}", polarity):
-        raise ValueError("Invalid wheel mounting directions.")
     alliance = settings["alliance"]
     if alliance not in {"red", "blue"}:
         raise ValueError("Choose a valid alliance.")
+    polarity = settings.get("polarity")
+    if polarity is not None and (not isinstance(polarity, str)
+                                 or not re.fullmatch(r"[+-]{4}", polarity)):
+        raise ValueError("Invalid wheel mounting directions.")
     intake_polarity = settings.get("intakePolarity", 1)
     if type(intake_polarity) is not int or intake_polarity not in {-1, 1}:
         raise ValueError("Invalid intake mounting direction.")
+    orientations = settings.get("orientations")
+    if orientations is None:
+        if polarity is None:
+            raise ValueError("Invalid wheel mounting directions.")
+        orientations = polarity + "++" + ("-" if intake_polarity < 0 else "+") + "++"
+    elif not isinstance(orientations, str) or not re.fullmatch(r"[+-]{9}", orientations):
+        raise ValueError("Invalid device mounting directions.")
+    polarity = orientations[:4]
+    intake_polarity = -1 if orientations[6] == "-" else 1
     feeder_opens_low = settings.get("feederOpensLow", False)
     pollen_portrait = settings.get("pollenPortrait", False)
     if not isinstance(feeder_opens_low, bool) or not isinstance(pollen_portrait, bool):
         raise ValueError("Invalid feeder or camera configuration.")
+    motor_types = normalize_motor_types(settings.get("motorTypes"))
+    wheel_layout = settings.get("wheelLayout", "x")
+    if wheel_layout not in WHEEL_LAYOUTS:
+        raise ValueError("Choose a valid drive wheel layout.")
     geometry = []
     for key, minimum, maximum in (
         ("x", 0, 144), ("y", 0, 144), ("heading", -360, 360),
@@ -282,28 +351,47 @@ def run_auto(request, team, artifacts=()):
         compiled = work / "classes"
         compiled.mkdir()
         uploads = request.get("files") or []
+        if not isinstance(uploads, list):
+            raise ValueError("Imports must be Java source files.")
         expected_start = None
+        import_roots = []
         if uploads:
-            if len(uploads) > 50:
-                raise ValueError("Select up to 50 Java files.")
+            if len(uploads) > 100:
+                raise ValueError("Select up to 100 Java files.")
             candidates = set()
-            targets = []
+            target = None
             uploaded_sources = {}
             for index, upload in enumerate(uploads):
-                filename = upload["name"]
-                source = upload["source"]
+                if not isinstance(upload, dict):
+                    raise ValueError("Imports must be Java source files.")
+                filename = upload.get("name")
+                source = upload.get("source")
+                if not isinstance(filename, str) or not isinstance(source, str):
+                    raise ValueError("Imports must be Java source files.")
                 if not re.fullmatch(r"[A-Za-z_$][\w$]*\.java", filename):
                     raise ValueError("Imports must be Java source files.")
-                destination = work / str(index) / filename
-                destination.parent.mkdir()
+                # Compile only the chosen OpMode and the sources it uses, so extra
+                # imported files cannot break the run. Each import gets its own
+                # source root in package layout, ahead of TeamCode in the sourcepath.
+                package = re.search(r"(?m)^\s*package\s+([\w.]+)\s*;", source)
+                root = work / "imports" / str(index)
+                relative = Path(*package[1].split(".")) / filename if package else Path(filename)
+                destination = root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_text(source, encoding="utf-8")
-                targets.append(destination)
+                import_roots.append(root)
                 uploaded_sources[f"{index}/{filename}"] = source
-                if name := auto_class(source, filename):
+                name = auto_class(source, filename)
+                if name:
                     candidates.add(name)
-            if selected not in candidates:
+                    if name == selected:
+                        target = destination
+            if selected not in candidates or target is None:
                 raise ValueError("Choose a class marked @Autonomous.")
+            targets = [target]
             expected_start = start_map(uploaded_sources).get(selected)
+            if expected_start is None:
+                expected_start = team_starts(team).get(selected)
         else:
             target = team_autos(team).get(selected)
             if target is None:
@@ -312,16 +400,19 @@ def run_auto(request, team, artifacts=()):
             expected_start = team_starts(team).get(selected)
 
         classpath = simulation_classpath(compiled, work, artifacts)
-        sourcepath = os.pathsep.join(map(str, (ADAPTERS, team)))
+        # Simulator adapters come first so Android-only TeamCode helpers keep their
+        # desktop replacements, then imported sources, then the rest of TeamCode.
+        sourcepath = os.pathsep.join(map(str, (ADAPTERS, *import_roots, team)))
         compilation = subprocess.run(
             ["javac", "--release", "17", "-encoding", "UTF-8", "-proc:none", "-d", str(compiled),
              "-classpath", classpath, "-Xprefer:source", "-sourcepath", sourcepath,
              *map(str, sorted(SDK.rglob("*.java"))),
              *map(str, RUNTIME.rglob("*.java")), *map(str, targets)],
-            cwd=work, capture_output=True, text=True, timeout=25,
+            cwd=work, capture_output=True, text=True, timeout=40,
         )
         if compilation.returncode:
-            raise ValueError(compilation.stderr[:12000] or "Java compilation failed.")
+            errors = readable_java_errors(compilation.stderr, work, import_roots, team)
+            raise ValueError(errors[:12000] or "Java compilation failed.")
         realtime = bool(artifacts)
         expected_args = ["", "", ""]
         if expected_start is not None:
@@ -331,8 +422,8 @@ def run_auto(request, team, artifacts=()):
             ["java", "-Xmx128m", "-cp", classpath, "sim.Runtime",
              selected, alliance, ",".join(names), *geometry, polarity, str(realtime).lower(),
              str(intake_polarity), str(feeder_opens_low).lower(), str(pollen_portrait).lower(),
-             *expected_args],
-            cwd=work, capture_output=True, text=True, timeout=60 if realtime else 12,
+             *expected_args, ",".join(motor_types), orientations, wheel_layout],
+            cwd=work, capture_output=True, text=True, timeout=90 if realtime else 20,
         )
         if process.returncode:
             raise ValueError(process.stderr[-12000:] or "Java simulation failed.")
@@ -359,7 +450,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def allowed_host(self):
         port = self.server.server_port
-        host = self.headers.get("Host", "").lower()
+        host = self.headers.get("Host", "")
+        if host in self.server.allowed_hosts:
+            return True
+        host = host.lower()
         if host in {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}",
                     "127.0.0.1", "localhost", "[::1]"}:
             return True
@@ -373,7 +467,10 @@ class Handler(BaseHTTPRequestHandler):
         return address.is_private or address.is_loopback
 
     def allowed_origin(self):
-        origin = self.headers.get("Origin")
+        origin = self.headers.get("Origin", "")
+        host = self.headers.get("Host", "")
+        if origin in {f"http://{host}", f"https://{host}"} or origin in self.server.allowed_origins:
+            return True
         if not origin:
             return False
         try:
@@ -382,7 +479,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             return False
-        if parsed.netloc.lower() == self.headers.get("Host", "").lower():
+        if parsed.netloc.lower() == host.lower():
             return True
         return any(parsed.hostname.lower().endswith(suffix)
                    for suffix in ALLOWED_HOST_SUFFIXES)
@@ -437,8 +534,16 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="0.0.0.0",
+                        help="address to listen on (default: 0.0.0.0; requests are limited "
+                             "to local, private and preview hosts)")
     parser.add_argument("--port", type=int, default=3000)
+    parser.add_argument("--allowed-host", action="append", default=[], metavar="NAME",
+                        help="extra Host header value to accept, such as 10.0.0.2:3000 behind a "
+                             "preview proxy; repeatable")
+    parser.add_argument("--allowed-origin", action="append", default=[], metavar="URL",
+                        help="extra Origin URL to accept for /api/run, such as a preview page "
+                             "URL; repeatable")
     parser.add_argument("--jdk", type=Path, help="path to a JDK installation")
     parser.add_argument("--team-project", type=Path, default=DEFAULT_TEAM_PROJECT,
                         help="project root containing TeamCode/src/main/java "
@@ -463,6 +568,8 @@ def main():
     with ThreadingHTTPServer((args.host, args.port), Handler) as server:
         server.team = team
         server.artifacts = artifacts
+        server.allowed_hosts = frozenset(args.allowed_host)
+        server.allowed_origins = frozenset(args.allowed_origin)
         print(f"BIOBUZZ simulator: http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()

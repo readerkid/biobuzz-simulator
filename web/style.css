@@ -82,8 +82,6 @@ input[type=file] { width: 1px; height: 1px; position: absolute; clip-path: inset
 .three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
 summary { font-weight: 700; }
-.device { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(68px, 1fr) 55px; align-items: center; gap: 5px; margin-top: 7px; }
-.device input, .device select { min-width: 0; width: 100%; font-size: 12px; }
 .robot-stage { background: radial-gradient(ellipse at center, #28382e 0%, #131d17 70%); }
 .model-controls label { display: flex; align-items: center; gap: 9px; }
 .model-controls input { flex: 1; width: 40px; }
@@ -102,6 +100,37 @@ summary { font-weight: 700; }
 #time { min-width: 118px; }
 .readouts { display: flex; flex-wrap: wrap; gap: 5px 15px; color: var(--subtle); font-size: 12px; padding: 12px 17px 2px; }
 pre { margin: 10px 16px 16px; padding: 12px; min-height: 78px; max-height: 245px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; color: #c8dbce; background: #111a16; border-radius: 7px; }
+.small { padding: 6px 9px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.hardware-panel .panel-head { align-items: center; flex-wrap: wrap; }
+.hardware-panel .panel-head .muted { line-height: 1.35; }
+.hardware-details { margin: 0; padding: 0; border-top: 0; }
+.hardware-details > summary { list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 17px; font-size: 12.5px; font-weight: 700; color: var(--text); cursor: pointer; user-select: none; background: #16211b; }
+.hardware-details > summary::-webkit-details-marker { display: none; }
+.hardware-details > summary:hover { color: var(--accent); }
+.hardware-details > summary .chev { color: var(--subtle); font-size: 11px; transition: transform .15s ease; }
+.hardware-details[open] > summary { border-bottom: 1px solid var(--line); }
+.hardware-details[open] > summary .chev { transform: rotate(180deg); }
+.hardware-body { padding-top: 12px; }
+.hardware-selects label { display: block; }
+.hardware-selects label + label { margin-top: 9px; }
+.hint code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #d7e6dc; background: #111a16; border: 1px solid var(--line); border-radius: 4px; padding: 0 3px; }
+.hw-group { margin-top: 14px; }
+.hw-group + .hw-group { padding-top: 13px; border-top: 1px solid var(--line); }
+.hw-group h3 { margin: 0 0 8px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); font-weight: 800; }
+.device-row { border: 1px solid var(--line); border-radius: 9px; background: #141f1a; padding: 8px 9px; margin-top: 7px; }
+.device-row:first-of-type { margin-top: 0; }
+.device-top { display: flex; align-items: center; gap: 7px; min-height: 25px; margin-bottom: 6px; }
+.device-label { font-size: 12px; font-weight: 750; white-space: nowrap; }
+.device-tag { font-size: 9px; letter-spacing: .08em; text-transform: uppercase; font-weight: 800; color: #d9c7ff; border: 1px solid #443a5d; background: #211b2d; border-radius: 99px; padding: 2px 6px; white-space: nowrap; }
+.device-top .orientation { margin-left: auto; width: auto; min-width: 104px; max-width: 132px; padding: 4px 7px; font-size: 11px; margin-top: 0; }
+.device-controls { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.1fr); gap: 6px; }
+.device-controls.single { grid-template-columns: 1fr; }
+.device-controls input, .device-controls select { width: 100%; min-width: 0; margin: 0; padding: 6px 7px; font-size: 12px; border: 1px solid var(--line); background: var(--raised); color: var(--text); border-radius: 6px; }
+.custom-motor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.custom-motor label { font-size: 10px; font-weight: 700; color: var(--subtle); }
+.custom-motor label input { margin-top: 3px; padding: 5px 7px; font-size: 12px; width: 100%; border-radius: 6px; }
+.hardware-actions { margin-top: 13px; align-items: center; }
+.inline-hint { margin: 0; font-size: 11px; }
 @media (max-width: 780px) {
   .layout { grid-template-columns: 1fr; }
   .tools { grid-column: auto; grid-row: auto; }

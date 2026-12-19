@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import sim.Runtime;
 
 public class HardwareMap {
     public final Map<String, Object> devices = new LinkedHashMap<>();
@@ -19,7 +20,12 @@ public class HardwareMap {
     }
 
     public <T> T get(Class<? extends T> deviceType, String name) {
+        boolean created = !devices.containsKey(name);
         Object device = devices.computeIfAbsent(name, key -> create(deviceType, key));
+        if (created && device instanceof SimDcMotor motor) {
+            Runtime runtime = Runtime.current();
+            if (runtime != null) runtime.configureMotor(name, motor);
+        }
         if (!deviceType.isInstance(device)) {
             throw new IllegalArgumentException("Hardware name " + name + " already refers to "
                     + device.getClass().getSimpleName() + ", not " + deviceType.getSimpleName());
@@ -30,7 +36,12 @@ public class HardwareMap {
     public <T> T tryGet(Class<? extends T> deviceType, String name) {
         if (!devices.containsKey(name)) {
             if (!configuredNames.isEmpty() && !configuredNames.contains(name)) return null;
-            devices.put(name, create(deviceType, name));
+            Object created = create(deviceType, name);
+            devices.put(name, created);
+            if (created instanceof SimDcMotor motor) {
+                Runtime runtime = Runtime.current();
+                if (runtime != null) runtime.configureMotor(name, motor);
+            }
         }
         Object device = devices.get(name);
         if (!deviceType.isInstance(device)) {

@@ -20,15 +20,21 @@ cd biobuzz-simulator
 python3 serve.py
 ```
 
-Open [the local simulator](http://127.0.0.1:8765/). Stop the server with
-Ctrl+C. The server listens on `127.0.0.1` only. To use it on a remote Linux
-machine, forward the port from your computer:
+Open [the local simulator](http://127.0.0.1:3000/). Stop the server with
+Ctrl+C. `serve.py` listens on port 3000 on all network interfaces by default.
+It answers only when the `Host` header is localhost, a private IP address, or a
+cloud preview host (`*.agent37.app`, `*.freebuff.site`, `*.style.dev`), and
+`/api/run` also checks the `Origin` header and the page session token. For a
+local-only server, start it with `python3 serve.py --host 127.0.0.1 --port 8765`.
+Extra `Host` or `Origin` values can be added with `--allowed-host` and
+`--allowed-origin`. To use it on a remote Linux machine, forward the port from
+your computer:
 
 ```sh
-ssh -L 8765:127.0.0.1:8765 user@your-server
+ssh -L 3000:127.0.0.1:3000 user@your-server
 ```
 
-Then open <http://127.0.0.1:8765/> in the browser on your computer.
+Then open <http://127.0.0.1:3000/> in the browser on your computer.
 
 The repository includes:
 
@@ -75,6 +81,8 @@ run log and the simulated camera reports detections without a video feed.
 1. Put your team's Java `@Autonomous` OpMode in TeamCode and
    select it after pressing **Refresh TeamCode**, or use **Import
    Java** to select the OpMode and its Java source helpers together.
+   Only the selected OpMode and the sources it uses are compiled, so
+   unrelated files in an import do not stop the run.
 2. Choose an alliance and starting pose. Coordinates are inches from
    the lower-left corner on screen. Heading 0° faces right and +90°
    faces up. A known OpMode selects **OpMode start** and fills its own
@@ -87,8 +95,10 @@ run log and the simulated camera reports detections without a video feed.
    hive structure, or overlaps a loading zone. Each run begins with
    four pollen carried.
 3. Expand **Hardware configuration** and match the names in the table
-   to your `hardwareMap` calls. Set each wheel's mounting sign so that a
-   positive physical command rolls the robot forward.
+   to your `hardwareMap` calls. Pick each motor type, choose **Reversed (−)**
+   for a motor or servo that your OpMode reverses with `setDirection`, and
+   choose the wheel layout. The panel header shows a live drive summary.
+   **Run autonomous** checks the names and custom motor values first.
 4. Click **Run autonomous** and inspect the replay, field events,
    telemetry and estimated score. The replay covers the full match:
    30 s AUTO, 8 s transition, and 2 min TELEOP (158 s total). The
@@ -119,7 +129,9 @@ upward CELL faces the audience side. The active opening center is at
 60 degrees about its pivot and the paired CELL rotates up on the
 opposite side, so the active opening moves to that end. The active CELL
 shows its tracked pollen and nectar counts; the other upward CELL shows
-its three staged nectar.
+its three staged nectar. The hives draw a closed outer shell, shaded inner
+tunnel, honeycomb panels, layered support frames, feet and ground shadows,
+with count pills above the openings.
 
 In 3D, each air ball shows a vertical drop line and height in inches.
 Every shot gets a path and an **IN**, **OVER**, **UNDER**, **MISS**, or
@@ -143,9 +155,12 @@ robot layer.
 
 The Java process runs locally with your account permissions. Import
 and run Java you trust. The runner compiles against a limited simulated
-FTC SDK with common motor, encoder, servo, yaw IMU, timer, telemetry
-and Limelight APIs. Other Android APIs and external robot libraries
-such as Road Runner require separate simulator integration.
+FTC SDK with common motor, encoder, servo, gamepad, yaw IMU, timer,
+telemetry, Pinpoint odometry, Limelight and Android `Log` APIs. It
+compiles only the selected OpMode and the sources it uses, so extra
+files in an import do not stop the run. Other Android APIs and external
+robot libraries such as Road Runner require separate simulator
+integration.
 FTC `sleep`, `idle` and active-loop checks advance the simulated clock.
 Use those calls in routines that wait for time or hardware to change.
 The clock follows simulation steps, so Java wall-clock APIs give real
@@ -164,6 +179,87 @@ elapsed time. Iterative OpModes receive `init`, one `init_loop`,
 | Hood | `hood` | Physical servo positions below 0.5 select pollen and positions at or above 0.5 select nectar |
 | Limelight | Any name requested as `Limelight3A` | Fixed above intake, aimed along chassis heading, with a representative alliance-hive tag |
 | IMU | Any name requested as `IMU` | Robot yaw and reset support |
+
+The table lists generic names. **Team defaults** uses this team's names from
+Pedro's `RobotConfig`: `frontLeftMotor`, `frontRightMotor`, `backLeftMotor`,
+`backRightMotor`, `turret`, `shooterSize`, `intake`, `shooter` and `blocker`.
+It also reverses the left wheels and intake, sets the feed servo to open low,
+selects the pollen-in-portrait Limelight pipeline and uses an 18 × 18 in
+footprint. TeamCode OpModes apply these team defaults until you edit or save
+hardware settings in the browser.
+
+## Motors, mounting and wheel layouts
+
+Open **Device names, motor types & mounting** under **Hardware
+configuration**. The drive motor type and wheel layout controls update the
+summary line (`4× goBILDA 312 RPM · ~60 in/s drive · Mecanum X` by default).
+Valid settings are saved in browser local storage, so they survive a page
+reload; invalid values are not saved, and **Run autonomous** checks them
+before sending a run.
+
+- **Device names:** Map each role to the name in your `hardwareMap` calls.
+  Names must be 1–64 characters from letters, digits, spaces, `.`, `_` or `-`,
+  and all nine names must be different. The seven motors are assigned in this
+  order: front left, front right, back left, back right, turret, intake,
+  shooter (hood and feed are servos).
+- **Orientation:** **Normal (+)** keeps the code direction unchanged.
+  **Reversed (−)** flips motor power or mirrors a servo position. Choose
+  Reversed when the OpMode calls `setDirection(REVERSE)` on that device, so a
+  positive forward command in the OpMode still moves the robot or mechanism
+  forward. For the hood and feed servos, Reversed maps position `p` to `1 - p`.
+- **Drive motor type:** Sets all four wheel motors at once. Changing one wheel
+  shows **Mixed (per wheel)** so each wheel can use its own motor.
+- **Drive wheel layout:** **Mecanum X** is the standard roller pattern.
+  **Mecanum O** flips the strafe direction while keeping forward and turn the
+  same. **Tank / no strafing** ignores strafe commands on a four-wheel mecanum
+  base.
+- **Feed servo opens at** and **Limelight target:** Match the servo position
+  that opens the feed gate and the Limelight pipeline you use. Width and
+  length set the collision footprint for field checks and the start preset.
+- **Team defaults** restores the team configuration above. **Generic
+  defaults** uses generic names, goBILDA 312 RPM motors, all Normal (+)
+  orientations, Mecanum X, feed opens high and hive tags.
+
+| Motor type ID | Motor | Free speed (RPM) | Encoder ticks per rev |
+| --- | --- | ---: | ---: |
+| `gobilda312` | goBILDA 312 RPM (default) | 312 | 537.7 |
+| `gobilda435` | goBILDA 435 RPM | 435 | 384.5 |
+| `gobilda223` | goBILDA 223 RPM | 223 | 751.8 |
+| `gobilda117` | goBILDA 117 RPM | 117 | 1425.1 |
+| `gobilda60` | goBILDA 60 RPM | 60 | 2786.2 |
+| `gobilda1150` | goBILDA 1150 RPM | 1150 | 145.1 |
+| `gobilda1620` | goBILDA 1620 RPM | 1620 | 103.8 |
+| `revhd20` | REV HD Hex 20:1 | 300 | 560 |
+| `revhd40` | REV HD Hex 40:1 | 150 | 1120 |
+| `revcorehex` | REV Core Hex | 125 | 288 |
+| `neverest20` | NeveRest Orbital 20 | 344 | 537.6 |
+| `custom:<rpm>:<ticks>` | Custom motor | up to 12000 | up to 100000 |
+
+Custom motor RPM × ticks per revolution must give at most 1,000,000 ticks/s
+(for example, 400 RPM × 1000 ticks/rev is 6,667 ticks/s). The UI, server and
+Java runtime enforce the same RPM, ticks and ticks/s limits. Both custom
+values must be greater than 0; the custom input boxes ask for at least
+0.1 RPM and 1 tick per revolution.
+
+A motor type sets the free speed and encoder counts per output revolution.
+Drive speed scales from the 312 RPM reference (60 in/s nominal), the encoder
+reports ticks based on the selected motor, `getMotorType()` reports the motor
+metadata, wheel and intake animation speeds follow the motor's free speed,
+and flywheel spin uses the motor's actual shaft speed (the default goBILDA
+312 RPM motor keeps the original capped flywheel animation). Turret feedback
+scales its ticks per 90° from the selected motor encoder. Shooter exit speed
+still maps actual shooter encoder ticks/s to the TeamCode saturation of 2300
+ticks/s, so a slower motor with fewer ticks per rev can reach the same launch
+speed at a different fraction of full power. Servo roles (hood and feed) have
+no motor type. Non-default motors, wheel layout or mounting signs log one
+`Hardware setup:` line with the drive summary, wheel layout and each role's
+mounting sign.
+
+The UI sends `motorTypes` (nine strings, empty for servos), `orientations`
+(nine characters in role order FL, FR, BL, BR, turret, hood, intake, shooter,
+feed) and `wheelLayout` (`x`, `o` or `tank`) as optional `/api/run` settings.
+Older payloads with only `polarity` and `intakePolarity` and no new fields
+still work and keep the original defaults.
 
 ## Import your CAD
 
@@ -379,3 +475,52 @@ Field and scoring references: [FIRST arena](https://ftc-resources.firstinspires.
 [FIRST game details](https://ftc-resources.firstinspires.org/ftc/game/manual-10),
 [FIRST game rules](https://ftc-resources.firstinspires.org/ftc/game/manual-11),
 and the [field mitigation guide](https://ftc-resources.firstinspires.org/ftc/archive/2027/field/field-mitigation-guide).
+
+## Cloud setup note (this workspace)
+
+- JDK 17: Temurin 17.0.21.1 is installed at `.jdk/jdk-17` in the project
+  folder (not on PATH). Pass `--jdk ../.jdk/jdk-17` or set `JAVA_HOME`.
+- Libraries: no Android Studio or Android SDK build was run. `serve.py` uses
+  the bundled `vendor/java-libs` when the Gradle cache does not have a library,
+  so the commands below need no Gradle download.
+- Preview hosts: the server accepts `*.agent37.app`, `*.freebuff.site`,
+  `*.style.dev` and private IP `Host` headers, and the same names as `Origin`.
+  `--allowed-host NAME` and `--allowed-origin URL` add more values; both are
+  repeatable. The session token check still applies to `/api/run`.
+- Because `/api/run` runs Java that the page uploads, keep the server on a
+  trusted network or pass `--host 127.0.0.1` when you do not need remote access.
+
+The preview URL is private to the signed-in project owner. Open it from the
+Browser panel in Freebuff. Opening that URL in another browser or with curl
+shows a 403 page from the preview proxy ("This preview is private...") even
+while the server is healthy. That request never reaches `serve.py`.
+
+Run the simulator locally from the `biobuzz-simulator` folder with the
+bundled TeamCode and libraries:
+
+```sh
+python3 serve.py --jdk ../.jdk/jdk-17
+```
+
+Then open <http://127.0.0.1:3000/> in a browser on localhost. To run the team
+project clone instead of the bundled TeamCode, add
+`--team-project ../FtcRobotController2026-2027`; to run with `--host 0.0.0.0`
+behind a preview proxy, add `--allowed-host` for the VM address and
+`--allowed-origin` for the preview page URL.
+
+Checked here through the API and the preview page: `/api/session` reports
+`realtime: true` with the 13 bundled TeamCode OpModes. All 13 `@Autonomous`
+OpModes return HTTP 200 with 557 frames, including the Pinpoint odometry,
+`Gamepad.copy`, `android.util.Log`, hive tip animation and spill paths. The
+default `PedroPollenShootAndPark` run takes about 32 s in real time, scores
+10, and fires 4 shots with no hive tips. Imported Java runs the selected
+OpMode; files it does not use are not compiled, so importing the whole
+TeamCode source folder also works. Uploaded helpers shadow TeamCode files, and
+compile errors in the selected OpMode show a clean path. Motor types,
+orientations, wheel layouts and custom motors are checked before a run;
+`Hardware setup:` logs one line for non-default hardware. The preview page
+loads the Main Robot CAD, the hardware panel and the replay. A run whose page
+session token is stale gets a 403 once, refreshes `/api/session` and retries
+automatically. A run without the session token returns HTTP 403, and
+`Host: evil.example` returns HTTP 403. The Android APK build was not tested
+because this environment has no Android SDK or Android Studio.

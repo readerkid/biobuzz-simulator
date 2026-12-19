@@ -18,9 +18,9 @@ The robot has no CAD wiring, so the simulator assumes which parts are fixed, mot
 
 The simulator works and was last verified on December 17, 2026.
 
-- The server listens at `http://127.0.0.1:8765/`.
+- `serve.py` listens on port 3000 by default (`http://127.0.0.1:3000/`) and accepts local, private and preview `Host` headers.
 - `/api/session` reports the autonomous classes from the bundled TeamCode snapshot (or the selected external project).
-- `/assets/main-robot.glb` matches `simulator/assets/main-robot.glb` (11,390,896 bytes, 909,906 triangles across 15 named parts).
+- `/assets/main-robot.glb` matches `assets/main-robot.glb` (11,390,896 bytes, 909,906 triangles across 15 named parts).
 - The default robot preview, overhead field marker, and 3D field robot use the revised CAD converted from `Main Robot (1).step`.
 - The field replay opens in a 3D height view with orbit, zoom, reset, an Overhead toggle, 3D CAD robot rendering, gabled pentagon CELL openings (about 20 × 14 in, tilted about 29° from vertical, 57.3 in center) with a height ruler, ball drop lines and heights, shot paths, and IN / OVER / UNDER / MISS outcome badges. At a HIVE tip, the replay animates the 60-degree seesaw swing and the active opening moves to the paired CELL on the opposite side. The WebGL robot pass uses the HIVE CELL faces, hive frame legs and flower strokes as depth-only occluders, so nearer scene objects cover the robot mesh when the camera orbits behind them; the CPU fallback masks the same triangles over its robot layer. `/api/run` includes per-shot 3D tracks, outcomes, `opening` geometry, and `cellPollen` / `cellNectar` frame counts.
 - `/api/session` returns `starts` metadata extracted from TeamCode (`START_X`, `START_Y`, `START_HEADING`, and route constructors in `BlueAlliancePaths` / `RedAlliancePaths`). The UI prefers `PedroPollenShootAndPark`, shows its `startingPose()`, selects the **OpMode start** preset by default, and shows a clear warning when the field pose differs. The run log repeats the mismatch warning, and `GoBildaPinpointDriver.setPosition()` adds a Pinpoint start-mismatch warning. TeamCode is unchanged.
@@ -38,12 +38,12 @@ cd biobuzz-simulator
 python3 serve.py
 ```
 
-Then open <http://127.0.0.1:8765/>. The server needs Python 3.8+ and JDK 17+ (`java` and `javac`). Use `--jdk /path/to/jdk`, `--team-project /path/to/FtcRobotController2026-2027`, or `--gradle-user-home /path/to/.gradle` when needed. On the laptop, start the working TeamCode tree with `python3 simulator/serve.py --team-project ~/StudioProjects/FtcRobotController2026-2027` from `~/Documents/ChatGPT/FTCRobotController2026-2027`.
+Then open <http://127.0.0.1:3000/>. The server needs Python 3.8+ and JDK 17+ (`java` and `javac`). Use `--jdk /path/to/jdk`, `--team-project /path/to/FtcRobotController2026-2027`, `--gradle-user-home /path/to/.gradle`, `--host`, or `--port` when needed. On the laptop, start the working TeamCode tree with `python3 serve.py --team-project ~/StudioProjects/FtcRobotController2026-2027` from the repository root.
 
-To use the simulator on a remote Linux machine, keep the server on `127.0.0.1` and forward the port with `ssh -L 8765:127.0.0.1:8765 user@your-server`. Check the server with:
+To use the simulator on a remote Linux machine, keep the server local with `--host 127.0.0.1` and forward the port with `ssh -L 3000:127.0.0.1:3000 user@your-server`. Check the server with:
 
 ```sh
-curl http://127.0.0.1:8765/api/session
+curl http://127.0.0.1:3000/api/session
 ```
 
 ## Run an Autonomous OpMode
@@ -97,7 +97,7 @@ Notes:
 
 ### Default CAD
 
-`simulator/assets/main-robot.glb` is the default **Main Robot** model. It was converted locally from the Onshape STEP export `Main Robot (1).step`. The older modeling box and three loose game pieces were removed before the revised export. The heavily simplified 158,942-triangle early export was replaced with a 909,906-triangle build (from the 2,734,907-triangle full tessellation) so plate holes and mechanism details remain visible. The browser does not parse STEP directly, so the project stores the converted GLB. No STEP conversion script is stored in this folder; to update from a new STEP, convert it to GLB, OBJ, or STL outside the simulator, or rebuild the conversion workflow.
+`assets/main-robot.glb` is the default **Main Robot** model. It was converted locally from the Onshape STEP export `Main Robot (1).step`. The older modeling box and three loose game pieces were removed before the revised export. The heavily simplified 158,942-triangle early export was replaced with a 909,906-triangle build (from the 2,734,907-triangle full tessellation) so plate holes and mechanism details remain visible. The browser does not parse STEP directly, so the project stores the converted GLB. No STEP conversion script is stored in this folder; to update from a new STEP, convert it to GLB, OBJ, or STL outside the simulator, or rebuild the conversion workflow.
 
 The GLB contains 15 named mesh parts. It uses these optional node metadata fields, which `web/cad.js` reads:
 

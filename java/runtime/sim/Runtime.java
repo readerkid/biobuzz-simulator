@@ -6,6 +6,7 @@ import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.hardware.SimDcMotor;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.ArrayList;
@@ -44,6 +45,23 @@ public final class Runtime {
     private static final int TELEOP_START_TICK = AUTO_TICKS + TRANSITION_TICKS;
     private static final int NECTAR_UNLOCK_TICK = TELEOP_START_TICK + (TELEOP_TICKS - 3000);
     private static final double WHEEL_RADIUS_INCHES = 104.0 / (2 * 25.4);
+    // Default motor type: goBILDA 5202/5203 Yellow Jacket 312 RPM. Its defaults
+    // match the original simulated motor (537.7 ticks/rev, 2800 ticks/s).
+    private static final double DEFAULT_TICKS_PER_REVOLUTION = 537.7;
+    private static final double DEFAULT_MAX_TICKS_PER_SECOND = 2800.0;
+    private static final double DEFAULT_FREE_RPM =
+            DEFAULT_MAX_TICKS_PER_SECOND * 60.0 / DEFAULT_TICKS_PER_REVOLUTION;
+    private static final int[] MOTOR_ROLES = {0, 1, 2, 3, 4, 6, 7};
+    private static final int[] DEFAULT_ORIENTATIONS = {-1, 1, -1, 1, 1, 1, -1, 1, 1};
+
+    private record MotorSpec(String id, String label, double freeRpm,
+            double ticksPerRev, double maxTicksPerSecond) {
+        double speedScale() { return freeRpm / DEFAULT_FREE_RPM; }
+    }
+
+    private static final MotorSpec DEFAULT_MOTOR_SPEC = new MotorSpec(
+            "gobilda312", "goBILDA 312 RPM", DEFAULT_FREE_RPM,
+            DEFAULT_TICKS_PER_REVOLUTION, DEFAULT_MAX_TICKS_PER_SECOND);
     // CELL opening geometry from the official BIOBUZZ field CAD (am-5850).
     // Opening profile is a 20 x 14 in. gable/pentagon; plane tilts ~30 deg from vertical.
     private static final double OPENING_X = 84.708;
@@ -160,6 +178,10 @@ public final class Runtime {
     private double openingX, openingY, openingNormalY;
     private final String[] names;
     private final int[] polarity = new int[4];
+    private final int[] orientations = new int[9];
+    private final MotorSpec[] motorSpecs = new MotorSpec[9];
+    private final double[] motorSpeedFactor = new double[9];
+    private final String wheelLayout;
     private final Flower[] flowers = new Flower[FLOWERS.length];
     private final List<Piece> ground = new ArrayList<>();
     private final List<Piece> air = new ArrayList<>();
@@ -237,6 +259,42 @@ public final class Runtime {
         for (int i = 0; i < polarity.length; i++) {
             polarity[i] = args[8].charAt(i) == '-' ? -1 : 1;
         }
+        if (args.length > 17 && args[17] != null && args[17].matches("[+-]{9}")) {
+            for (int i = 0; i < orientations.length; i++) {
+                orientations[i] = args[17].charAt(i) == '-' ? -1 : 1;
+            }
+        } else {
+            for (int i = 0; i < polarity.length; i++) orientations[i] = polarity[i];
+            orientations[4] = 1;
+            orientations[5] = 1;
+            orientations[6] = intakePolarity;
+            orientations[7] = 1;
+            orientations[8] = 1;
+        }
+        String[] motorTypeTokens = null;
+        if (args.length > 16 && args[16] != null && !args[16].isBlank()) {
+            motorTypeTokens = args[16].split(",", -1);
+            if (motorTypeTokens.length != 9) {
+                throw new IllegalArgumentException("Enter a motor type for each of the nine devices.");
+            }
+        }
+        for (int i = 0; i < motorSpecs.length; i++) {
+            motorSpecs[i] = DEFAULT_MOTOR_SPEC;
+        }
+        for (int role : MOTOR_ROLES) {
+            motorSpecs[role] = motorTypeTokens == null
+                    ? DEFAULT_MOTOR_SPEC : parseMotorSpec(motorTypeTokens[role].trim());
+        }
+        for (int i = 0; i < motorSpecs.length; i++) {
+            motorSpeedFactor[i] = motorSpecs[i].speedScale();
+        }
+        String requestedLayout = args.length > 18 && args[18] != null && !args[18].isBlank()
+                ? args[18].trim().toLowerCase(java.util.Locale.ROOT) : "x";
+        if (!requestedLayout.equals("x") && !requestedLayout.equals("o")
+                && !requestedLayout.equals("tank")) {
+            throw new IllegalArgumentException("Unknown wheel layout: " + args[18]);
+        }
+        wheelLayout = requestedLayout;
 
         for (int f = 0; f < FLOWERS.length; f++) {
             Flower flower = new Flower(FLOWERS[f][0], FLOWERS[f][1]);
@@ -270,6 +328,129 @@ public final class Runtime {
                 || (red ? x + xMargin > FIELD / 2 : x - xMargin < FIELD / 2)) {
             log("Practice start: pose does not meet the wall, alliance half, flower, hive structure, or loading zone setup");
         }
+        if (hasNonDefaultHardware()) log(hardwareSummary());
+    }
+
+    private static boolean isMotorRole(int index) {
+        return index == 0 || index == 1 || index == 2 || index == 3
+                || index == 4 || index == 6 || index == 7;
+    }
+
+    private static String formatMotorNumber(double value) {
+        if (value == Math.rint(value) && Math.abs(value) < 1e15) {
+            return Long.toString((long) value);
+        }
+        return Double.toString(value);
+    }
+
+    private static MotorSpec presetMotor(String id, String label, double rpm, double ticksPerRev) {
+        return new MotorSpec(id, label, rpm, ticksPerRev, rpm * ticksPerRev / 60.0);
+    }
+
+    private static MotorSpec parseMotorSpec(String token) {
+        if (token == null || token.isBlank() || token.equals("-")) return DEFAULT_MOTOR_SPEC;
+        switch (token) {
+            case "gobilda312": return DEFAULT_MOTOR_SPEC;
+            case "gobilda435": return presetMotor("gobilda435", "goBILDA 435 RPM", 435, 384.5);
+            case "gobilda223": return presetMotor("gobilda223", "goBILDA 223 RPM", 223, 751.8);
+            case "gobilda117": return presetMotor("gobilda117", "goBILDA 117 RPM", 117, 1425.1);
+            case "gobilda60": return presetMotor("gobilda60", "goBILDA 60 RPM", 60, 2786.2);
+            case "gobilda1150": return presetMotor("gobilda1150", "goBILDA 1150 RPM", 1150, 145.1);
+            case "gobilda1620": return presetMotor("gobilda1620", "goBILDA 1620 RPM", 1620, 103.8);
+            case "revhd20": return presetMotor("revhd20", "REV HD Hex 20:1 (300 RPM)", 300, 560);
+            case "revhd40": return presetMotor("revhd40", "REV HD Hex 40:1 (150 RPM)", 150, 1120);
+            case "revcorehex": return presetMotor("revcorehex", "REV Core Hex (125 RPM)", 125, 288);
+            case "neverest20": return presetMotor("neverest20", "NeveRest Orbital 20 (344 RPM)", 344, 537.6);
+            default:
+                if (token.startsWith("custom:")) return customMotorSpec(token);
+                throw new IllegalArgumentException("Unknown motor type: " + token);
+        }
+    }
+
+    private static MotorSpec customMotorSpec(String token) {
+        String[] parts = token.split(":", -1);
+        if (parts.length != 3) {
+            throw new IllegalArgumentException(
+                    "Custom motor type must be custom:RPM:ticksPerRev, got " + token);
+        }
+        final double rpm;
+        final double ticksPerRev;
+        try {
+            rpm = Double.parseDouble(parts[1]);
+            ticksPerRev = Double.parseDouble(parts[2]);
+        } catch (NumberFormatException error) {
+            throw new IllegalArgumentException(
+                    "Custom motor type must be custom:RPM:ticksPerRev, got " + token);
+        }
+        if (!Double.isFinite(rpm) || rpm <= 0 || rpm > 12000) {
+            throw new IllegalArgumentException("Custom motor RPM must be greater than 0 and at most 12000.");
+        }
+        if (!Double.isFinite(ticksPerRev) || ticksPerRev <= 0 || ticksPerRev > 100000) {
+            throw new IllegalArgumentException(
+                    "Custom motor encoder ticks per revolution must be greater than 0 and at most 100000.");
+        }
+        double maxTicksPerSecond = rpm * ticksPerRev / 60.0;
+        if (!Double.isFinite(maxTicksPerSecond) || maxTicksPerSecond <= 0
+                || maxTicksPerSecond > 1000000) {
+            throw new IllegalArgumentException(
+                    "Custom motor RPM times ticks per revolution must give at most 1,000,000 ticks/s.");
+        }
+        return new MotorSpec(token, "Custom " + formatMotorNumber(rpm) + " RPM",
+                rpm, ticksPerRev, maxTicksPerSecond);
+    }
+
+    private boolean hasNonDefaultHardware() {
+        if (!wheelLayout.equals("x")) return true;
+        for (int role : MOTOR_ROLES) {
+            if (!motorSpecs[role].id.equals(DEFAULT_MOTOR_SPEC.id)) return true;
+        }
+        for (int i = 0; i < orientations.length; i++) {
+            if (orientations[i] != DEFAULT_ORIENTATIONS[i]) return true;
+        }
+        return false;
+    }
+
+    private static String mountSign(int value) {
+        return value < 0 ? "-" : "+";
+    }
+
+    private String hardwareSummary() {
+        StringBuilder text = new StringBuilder("Hardware setup: drive ");
+        boolean sameDrive = true;
+        for (int role = 1; role < 4; role++) {
+            if (motorSpecs[role].ticksPerRev != motorSpecs[0].ticksPerRev
+                    || motorSpecs[role].maxTicksPerSecond != motorSpecs[0].maxTicksPerSecond) {
+                sameDrive = false;
+            }
+        }
+        if (sameDrive) {
+            text.append(motorSpecs[0].label).append(" x4 (~")
+                    .append(Math.round(60 * motorSpeedFactor[0])).append(" in/s)");
+        } else {
+            text.append("FL ").append(motorSpecs[0].label)
+                    .append(", FR ").append(motorSpecs[1].label)
+                    .append(", BL ").append(motorSpecs[2].label)
+                    .append(", BR ").append(motorSpecs[3].label);
+        }
+        text.append(", intake ").append(motorSpecs[6].label)
+                .append(", shooter ").append(motorSpecs[7].label)
+                .append(", turret ").append(motorSpecs[4].label)
+                .append(", wheel layout ");
+        switch (wheelLayout) {
+            case "o" -> text.append("Mecanum O (strafe reversed)");
+            case "tank" -> text.append("Tank (no strafing)");
+            default -> text.append("Mecanum X");
+        }
+        text.append(", mounting FL").append(mountSign(orientations[0]))
+                .append(" FR").append(mountSign(orientations[1]))
+                .append(" BL").append(mountSign(orientations[2]))
+                .append(" BR").append(mountSign(orientations[3]))
+                .append(" turret").append(mountSign(orientations[4]))
+                .append(" hood").append(mountSign(orientations[5]))
+                .append(" intake").append(mountSign(orientations[6]))
+                .append(" shooter").append(mountSign(orientations[7]))
+                .append(" feed").append(mountSign(orientations[8]));
+        return text.toString();
     }
 
     private boolean startMatchesExpected() {
@@ -290,6 +471,19 @@ public final class Runtime {
     private Location onSide(Location blue) { return red ? blue.mirror() : blue; }
 
     public static Runtime current() { return instance; }
+
+    /** Apply the configured motor type to a device created for a named role. */
+    public void configureMotor(String name, SimDcMotor motor) {
+        if (name == null || motor == null || names == null) return;
+        for (int index = 0; index < names.length && index < motorSpecs.length; index++) {
+            if (names[index].equals(name) && isMotorRole(index)) {
+                MotorSpec spec = motorSpecs[index];
+                motor.applyMotorConfiguration(spec.ticksPerRev, spec.maxTicksPerSecond);
+                return;
+            }
+        }
+    }
+
     public double seconds() { return ticks * DT; }
     public boolean active() { return ticks < AUTO_TICKS && !finished; }
     public double yawRadians() { return yaw; }
@@ -387,8 +581,16 @@ public final class Runtime {
                 : device(index) instanceof CRServo servo ? servo.effectivePower() : 0;
     }
 
-    private double servo(int index, double fallback) {
-        return device(index) instanceof Servo servo ? servo.physicalPosition() : fallback;
+    private double orientedServo(int index, double fallback) {
+        if (!(device(index) instanceof Servo servo)) return fallback;
+        double position = servo.physicalPosition();
+        return orientations[index] < 0 ? 1 - position : position;
+    }
+
+    private double turretAngle(DcMotor motor) {
+        double ticksPer90 = 377.0 * (motorSpecs[4].ticksPerRev / DEFAULT_TICKS_PER_REVOLUTION);
+        return Math.toRadians(clamp((double) (motor.getCurrentPosition() * orientations[4])
+                / (ticksPer90 / 90.0), -90, 90));
     }
 
     public void step(double seconds) {
@@ -619,10 +821,10 @@ public final class Runtime {
         double driveDecay = Math.exp(-DT / DRIVE_MOTOR_TIME_CONSTANT);
         double driveAlpha = 1.0 - driveDecay;
         if (powered) {
-            driveFl += (motor(0) * polarity[0] - driveFl) * driveAlpha;
-            driveFr += (motor(1) * polarity[1] - driveFr) * driveAlpha;
-            driveBl += (motor(2) * polarity[2] - driveBl) * driveAlpha;
-            driveBr += (motor(3) * polarity[3] - driveBr) * driveAlpha;
+            driveFl += (motor(0) * orientations[0] - driveFl) * driveAlpha;
+            driveFr += (motor(1) * orientations[1] - driveFr) * driveAlpha;
+            driveBl += (motor(2) * orientations[2] - driveBl) * driveAlpha;
+            driveBr += (motor(3) * orientations[3] - driveBr) * driveAlpha;
         } else {
             driveFl *= driveDecay;
             driveFr *= driveDecay;
@@ -633,9 +835,18 @@ public final class Runtime {
         double fr = driveFr;
         double bl = driveBl;
         double br = driveBr;
-        double forward = (fl + fr + bl + br) * 15;
-        double left = (-fl + fr + bl - br) * 13;
-        double turn = (-fl + fr - bl + br) * 0.95;
+        double sfl = fl * motorSpeedFactor[0];
+        double sfr = fr * motorSpeedFactor[1];
+        double sbl = bl * motorSpeedFactor[2];
+        double sbr = br * motorSpeedFactor[3];
+        double forward = (sfl + sfr + sbl + sbr) * 15;
+        double left = (-sfl + sfr + sbl - sbr) * 13;
+        if (wheelLayout.equals("o")) {
+            left = -left;
+        } else if (wheelLayout.equals("tank")) {
+            left = 0;
+        }
+        double turn = (-sfl + sfr - sbl + sbr) * 0.95;
         double priorX = x, priorY = y, priorYaw = yaw;
         yaw = wrap(yaw + turn * DT);
         double nextX = x + (forward * Math.cos(yaw) - left * Math.sin(yaw)) * DT;
@@ -676,22 +887,28 @@ public final class Runtime {
             }
         }
         turret = device(4) instanceof DcMotor motor
-                ? Math.toRadians(clamp(motor.getCurrentPosition() / (377.0 / 90), -90, 90))
-                : (servo(4, 0.5) - 0.5) * Math.PI;
-        hood = servo(5, 0);
-        intake = powered ? motor(6) * intakePolarity : 0;
+                ? turretAngle(motor)
+                : (orientedServo(4, 0.5) - 0.5) * Math.PI;
+        hood = orientedServo(5, 0);
+        intake = powered ? motor(6) * orientations[6] : 0;
         Object shooterDevice = device(7);
         shooterVelocity = powered && shooterDevice instanceof DcMotorEx encoder
                 ? Math.abs(encoder.getVelocity()) : 0;
         shooter = clamp(shooterVelocity / SHOOTER_FULL_SPEED_TICKS_PER_SECOND, 0, 1);
+        // Non-default flywheels spin at their actual shaft speed, without the
+        // extra motor-RPM scaling on top of the encoder velocity. The default
+        // motor keeps the original capped animation exactly.
+        double shooterSpin = motorSpecs[7].id.equals(DEFAULT_MOTOR_SPEC.id)
+                ? shooter
+                : clamp(shooterVelocity / motorSpecs[7].maxTicksPerSecond, 0, 1) * motorSpeedFactor[7];
         wheelAngle += forward * DT / 2;
         double radiansAtFullWheelPower = 60 * DT / WHEEL_RADIUS_INCHES;
-        frontLeftAngle += fl * radiansAtFullWheelPower;
-        frontRightAngle += fr * radiansAtFullWheelPower;
-        backLeftAngle += bl * radiansAtFullWheelPower;
-        backRightAngle += br * radiansAtFullWheelPower;
-        intakeAngle += intake * DT * 16;
-        shooterAngle += shooter * DT * 31;
+        frontLeftAngle += sfl * radiansAtFullWheelPower;
+        frontRightAngle += sfr * radiansAtFullWheelPower;
+        backLeftAngle += sbl * radiansAtFullWheelPower;
+        backRightAngle += sbr * radiansAtFullWheelPower;
+        intakeAngle += intake * DT * 16 * motorSpeedFactor[6];
+        shooterAngle += shooterSpin * DT * 31 * orientations[7];
         if (intake > 0.1 && cargo.size() < 4 && !collectFromFlower()) collect();
         if (intake < -0.1 && !cargo.isEmpty() && cooldown <= 0) {
             double[] eject = RobotGeometry.intakeEjectPoint(x, y, yaw);
@@ -699,7 +916,7 @@ public final class Runtime {
                     cargo.remove(0)));
             cooldown = 0.25;
         }
-        double feederPosition = servo(8, feederOpensLow ? 1 : 0);
+        double feederPosition = orientedServo(8, feederOpensLow ? 1 : 0);
         feederOpen = feederOpensLow ? feederPosition < 0.1 : feederPosition > 0.55;
         // The intake motor drives the transfer and pushes preloaded or collected
         // pieces past the open blocker into the flywheel.
