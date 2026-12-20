@@ -2,21 +2,28 @@
 const CAD_DEPTH_SCALE = 0.4;
 const MAX_FILE_BYTES = 80 * 1024 * 1024;
 const MAX_TRIANGLES = 1_000_000;
+// Rotation axes for imported parts in the simulator's Z-up frame
+// (+X forward, +Y left, +Z up), matched to the Main Robot joint metadata.
+// Wheels, intake rollers and the hood turn about the lateral axis; the
+// turret turns about vertical; the flywheel and feed blocker turn the
+// opposite way about the lateral axis.
 const AXES = {
   wheel: [1, 0, 0],
   frontLeft: [0, 1, 0],
   frontRight: [0, 1, 0],
   backLeft: [0, 1, 0],
   backRight: [0, 1, 0],
-  intake: [1, 0, 0],
-  shooter: [0, 1, 0],
+  intake: [0, 1, 0],
+  shooter: [0, -1, 0],
   turret: [0, 0, 1],
-  hood: [1, 0, 0],
-  feeder: [0, 1, 0],
+  hood: [0, -1, 0],
+  feeder: [0, -1, 0],
 };
 const ROLE_COLORS = {
   chassis: [0.43, 0.58, 0.75],
   wheel: [0.32, 0.37, 0.45],
+  frontLeft: [0.32, 0.37, 0.45], frontRight: [0.32, 0.37, 0.45],
+  backLeft: [0.32, 0.37, 0.45], backRight: [0.32, 0.37, 0.45],
   intake: [0.25, 0.74, 0.80],
   shooter: [0.56, 0.68, 0.84],
   turret: [0.58, 0.61, 0.94],
@@ -355,6 +362,78 @@ function center(box) {
   return box.min.map((value, axis) => value / 2 + box.max[axis] / 2);
 }
 
+let occtLoader;
+
+function loadOcct() {
+  if (!occtLoader) {
+    occtLoader = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/vendor/occt/occt-import-js.js';
+      script.onload = () => {
+        if (typeof window.occtimportjs !== 'function') {
+          reject(new Error('The STEP/IGES converter is unavailable.'));
+          return;
+        }
+        Promise.resolve(window.occtimportjs()).then(resolve, reject);
+      };
+      script.onerror = () => reject(new Error('The STEP/IGES converter could not load.'));
+      document.head.append(script);
+    }).catch((error) => {
+      occtLoader = undefined;
+      throw error;
+    });
+  }
+  return occtLoader;
+}
+
+async function parseExchange(buffer, extension) {
+  const occt = await loadOcct();
+  let result;
+  try {
+    const bytes = new Uint8Array(buffer);
+    if (extension === 'brep') result = occt.ReadBrepFile(bytes, null);
+    else if (extension === 'iges' || extension === 'igs') result = occt.ReadIgesFile(bytes, null);
+    else result = occt.ReadStepFile(bytes, null);
+  } catch (error) {
+    throw new Error('The CAD file could not be read. Export it again as STEP, IGES, or STL.');
+  }
+  if (!result || result.success === false || !Array.isArray(result.meshes)) {
+    throw new Error('The CAD file could not be read. Export it again as STEP, IGES, or STL.');
+  }
+  const parts = [];
+  let triangles = 0;
+  for (const [index, mesh] of result.meshes.entries()) {
+    const positions = mesh?.attributes?.position?.array;
+    const indices = mesh?.index?.array;
+    if (!positions || !indices || positions.length % 3 || indices.length % 3) continue;
+    const count = indices.length / 3;
+    if (!count) continue;
+    triangles += count;
+    if (triangles > MAX_TRIANGLES) throw new Error('The model has more than one million triangles.');
+    const vertices = new Float32Array(count * 9);
+    for (let triangle = 0; triangle < count; triangle++) {
+      for (let corner = 0; corner < 3; corner++) {
+        const vertex = indices[triangle * 3 + corner];
+        if (!Number.isInteger(vertex) || vertex < 0 || vertex * 3 + 2 >= positions.length) {
+          throw new Error('The CAD file contains an invalid triangle.');
+        }
+        for (let axis = 0; axis < 3; axis++) {
+          const value = positions[vertex * 3 + axis];
+          if (!Number.isFinite(value)) throw new Error('The CAD file contains an invalid vertex.');
+          vertices[triangle * 9 + corner * 3 + axis] = value;
+        }
+      }
+    }
+    const color = Array.isArray(mesh.color) && mesh.color.length >= 3 &&
+      mesh.color.slice(0, 3).every(Number.isFinite)
+      ? mesh.color.slice(0, 3).map((value) => Math.max(0, Math.min(1, value))) : undefined;
+    const partName = typeof mesh.name === 'string' && mesh.name.trim()
+      ? mesh.name.trim() : 'Part ' + (index + 1);
+    parts.push(part(partName, vertices, color));
+  }
+  return parts;
+}
+
 export async function loadCad(file) {
   if (file.size > MAX_FILE_BYTES) throw new Error('Choose a CAD export smaller than 80 MB.');
   const extension = file.name.split('.').pop().toLowerCase();
@@ -371,8 +450,15 @@ export async function loadCad(file) {
     case 'glb':
       parts = parseGlb(buffer);
       break;
+    case 'step':
+    case 'stp':
+    case 'iges':
+    case 'igs':
+    case 'brep':
+      parts = await parseExchange(buffer, extension);
+      break;
     default:
-      throw new Error('Choose a GLB, STL, or OBJ file.');
+      throw new Error('Choose a GLB, STL, OBJ, STEP, IGES, or BREP file.');
   }
   parts = parts.filter(({ vertices }) => vertices.length);
   if (!parts.length) throw new Error('The file has no triangle meshes.');
@@ -459,11 +545,21 @@ function jointTransform(mesh, mapping, positions) {
   return { basis, offset: mesh.pivot.map((value, i) => value - rotatedPivot[i]) };
 }
 
+function parentMesh(mesh, model, mapping) {
+  const explicit = model.namedMeshes.get(mesh.parent);
+  if (explicit) return explicit;
+  const role = mapping[mesh.id];
+  if (role !== 'shooter' && role !== 'hood') return undefined;
+  // On the real robot the flywheel and hood sit on the rotating turret. An
+  // imported part mapped to shooter or hood follows the part mapped to turret.
+  return model.meshes.find((other) => other.id !== mesh.id && mapping[other.id] === 'turret');
+}
+
 function pose(mesh, model, mapping, positions, sourceColors) {
   const role = mapping[mesh.id];
   const color = !sourceColors && Object.hasOwn(ROLE_COLORS, role) ? ROLE_COLORS[role] : mesh.color;
   const transform = jointTransform(mesh, mapping, positions);
-  const parent = model.namedMeshes.get(mesh.parent);
+  const parent = parentMesh(mesh, model, mapping);
   if (!parent || parent.id === mesh.id) return { ...transform, color };
 
   const parentTransform = jointTransform(parent, mapping, positions);

@@ -33,6 +33,11 @@ STATIC = {
     "/cad.js": ("cad.js", "text/javascript; charset=utf-8"),
     "/replay3d.js": ("replay3d.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/browser-runner.js": ("browser-runner.js", "text/javascript; charset=utf-8"),
+    "/vendor/occt/occt-import-js.js": (ROOT / "vendor" / "occt-import-js" / "occt-import-js.js",
+                                       "text/javascript; charset=utf-8"),
+    "/vendor/occt/occt-import-js.wasm": (ROOT / "vendor" / "occt-import-js" / "occt-import-js.wasm",
+                                         "application/wasm"),
     "/assets/main-robot.glb": (ROOT / "assets" / "main-robot.glb", "model/gltf-binary"),
 }
 ALLOWED_HOST_SUFFIXES = (
@@ -441,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; base-uri 'none'")
+                         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'")
         self.end_headers()
         self.wfile.write(content)
 

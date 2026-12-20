@@ -3,7 +3,9 @@
 This repository contains the simulator server, browser interface, simulated
 Java FTC SDK, the team's TeamCode sources, and the Java libraries needed to
 compile and run the autonomous OpModes. A fresh clone runs without Android
-Studio, Gradle, or an FTC project.
+Studio, Gradle, or an FTC project. A static build in `site/` also compiles
+and runs Java in the browser with CheerpJ 5.0, for hosts such as Freebuff
+Sites (see **Hosted static site**).
 
 ## Requirements and start
 
@@ -82,7 +84,9 @@ run log and the simulated camera reports detections without a video feed.
    select it after pressing **Refresh TeamCode**, or use **Import
    Java** to select the OpMode and its Java source helpers together.
    Only the selected OpMode and the sources it uses are compiled, so
-   unrelated files in an import do not stop the run.
+   unrelated files in an import do not stop the run. On the hosted
+   static site, the browser compiles and runs the selected OpMode with
+   CheerpJ (see **Hosted static site**).
 2. Choose an alliance and starting pose. Coordinates are inches from
    the lower-left corner on screen. Heading 0° faces right and +90°
    faces up. A known OpMode selects **OpMode start** and fills its own
@@ -94,11 +98,12 @@ run log and the simulated camera reports detections without a video feed.
    pose is off the wall, outside its alliance half, touches a flower or
    hive structure, or overlaps a loading zone. Each run begins with
    four pollen carried.
-3. Expand **Hardware configuration** and match the names in the table
+3. Expand **Driver Station config** and match the names in the table
    to your `hardwareMap` calls. Pick each motor type, choose **Reversed (−)**
    for a motor or servo that your OpMode reverses with `setDirection`, and
    choose the wheel layout. The panel header shows a live drive summary.
-   **Run autonomous** checks the names and custom motor values first.
+   Each device row also lists the CAD part that moves with it. **Run
+   autonomous** checks the names and custom motor values first.
 4. Click **Run autonomous** and inspect the replay, field events,
    telemetry and estimated score. The replay covers the full match:
    30 s AUTO, 8 s transition, and 2 min TELEOP (158 s total). The
@@ -106,15 +111,106 @@ run log and the simulated camera reports detections without a video feed.
    PARK, HIVE TIPS, FLOWER, GARDEN and CELL, with a detailed breakdown
    line. The timeline can be scrubbed.
 
+## Hosted static site
+
+`static_build.py` builds a static copy of the simulator in `site/`. It
+compiles the simulated FTC SDK, the runtime, the bundled TeamCode
+OpModes and the browser Java helpers ahead of time. The page then loads
+CheerpJ 5.0 from the CheerpJ CDN, compiles imported Java sources with
+the Java 17 compiler in the browser, and runs the selected OpMode in a
+Java 17 virtual machine in the browser. The host serves files only; it
+needs no Python, JDK or Java server.
+
+```sh
+python3 static_build.py --jdk ../.jdk/jdk-17
+```
+
+The build writes `site/` (about 22 MB, gitignored). The simulator JARs
+go into a version-named folder `sim/v_<hash>/`, and the built
+`browser-runner.js` uses that folder, so a browser cache does not mix
+JARs from an older deploy with a newer page. Serve `site/` with a
+static server that supports HTTP `Range` requests, or use the Freebuff
+Sites worker in `static/worker.js` with the manifest `deploy.json`.
+`static/worker.js` serves the files from `env.ASSETS`, adds `Range` and
+`206 Partial Content` responses for `.jar` files (CheerpJ reads JARs with
+range requests), and sets correct MIME types. Other static hosts need
+range support for JAR and WebAssembly files. If you set a Content
+Security Policy there, allow `https://cjrtnc.leaningtech.com` for
+scripts, fetches, styles and workers, and allow WebAssembly compilation
+(`'wasm-unsafe-eval'`, and `'unsafe-eval'` if the CheerpJ runtime asks
+for it) for CheerpJ and the OCCT module.
+
+In static mode the page loads `/session.json`; **Refresh TeamCode** is
+hidden because the TeamCode list is fixed at build time. On the first
+run the page shows **LOADING JAVA** while it downloads the Java runtime
+from the CheerpJ CDN, then **RUNNING JAVA** and finally **REPLAY READY**.
+The run is real time, so a 30 s autonomous still takes at least 30 s.
+Later runs reuse the cached runtime and start faster. The browser needs
+an internet connection on the first run to fetch the CheerpJ runtime.
+
+Imported Java works the same way as on the local server: select the
+OpMode and helper `.java` files together. The page writes the sources
+into the browser file system and `BrowserCompile` runs `javac` through
+CheerpJ; only the selected OpMode and the sources it uses are compiled.
+Compile errors show the javac diagnostic in the run log. Imports are
+limited to 100 files and 2.5 MB per upload and must use the simulator's
+FTC SDK stubs and the bundled Pedro 3.0.1, Ivy 1.1.1, annotations and
+Kotlin libraries; other Android or FTC libraries fail to compile.
+
+CheerpJ is a third-party product of Leaning Technologies. This project
+uses the free CheerpJ Community licence for personal, educational,
+hobby and non-commercial open-source projects, with the "Built with
+CheerpJ" credit in the page footer, and loads CheerpJ from the official
+CDN. Review the
+[CheerpJ licence](https://cheerpj.com/docs/licensing) before
+commercial use or self-hosting the runtime. `static_build.py` also needs
+JDK 17 at build time only.
+
+Checked here on December 19, 2026:
+
+- Local static build (an earlier audit build before tab-scoped work
+  folders and versioned JAR paths, `site/` on port 3000 with Range
+  support, in the cloud browser): the default `PedroPollenShootAndPark`
+  run showed LOADING JAVA, RUNNING JAVA and REPLAY READY; score 10,
+  556 frames, AUTO 0, TELEOP 10. The first run took about 70 s (Java
+  runtime download, compile and the 30 s real-time autonomous).
+- Imported Java: a two-file package (`OtherTeamDrive.java` with helper
+  `Drive.java`) compiled in the browser (COMPILING & RUNNING, then
+  RUNNING JAVA) and ended REPLAY READY with score 13, AUTO 3, telemetry
+  `team: Other Team` and `drive: done`. A broken `Broken.java` ended
+  RUN FAILED with `otherteam/auto/Broken.java:10: error: cannot find
+  symbol` in the run log. A broken unreferenced file in the same upload
+  did not stop the selected OpMode.
+- CAD: `cube.step` gave 1 part and 12 triangles, `cube.iges` gave 1 part
+  (`Solid1`) and 12 triangles, and the 140 KB CAx-IF `as1_pe_203.stp`
+  sample gave 18 parts and 3,848 triangles.
+- Freebuff Sites preview
+  <https://biobuzz-simulator-5afgfg-preview.freebuff.site/> (final
+  versioned build deployed from `deploy.json` with `static/worker.js`):
+  the worker returned `206 Partial Content` with correct byte slices for
+  JAR and WASM range requests (also checked locally with `wrangler dev`
+  and Node); the default OpMode showed RUNNING JAVA and ended REPLAY
+  READY with score 10 and 556 frames in 36.5 s with a warm CheerpJ
+  runtime cache; the imported two-file OpMode showed COMPILING &
+  RUNNING, RUNNING JAVA and ended REPLAY READY with score 13 and AUTO 3
+  in 12.9 s; two browser tabs ran imported OpModes at the same time and
+  both ended REPLAY READY with score 13 (tab-scoped work folders);
+  `Broken.java` showed `otherteam/auto/Broken.java:10: error: cannot
+  find symbol`; and `cube.step` imported as 1 part and 12 triangles.
+  Production is not published yet. The site ID for this workspace is in
+  `biobuzz-site-id.txt` in the chat workspace, not in this repository.
+
 ## 3D field replay
 
 The field opens in **3D height view**. Drag to orbit, right-drag to pan
 to different areas, scroll to zoom, and double-click (or press **Reset
 view**) to restore the default view.
 Use **Overhead** to switch to the flat field map and **3D height view**
-to return. The robot in 3D is the same Main Robot CAD mesh used by the
-model preview, drawn with the WebGL CAD renderer in the field camera
-with robot yaw and mechanism poses. It is not a flat top-view image.
+to return. The robot in 3D is the current robot model (Main Robot by
+default, or your imported CAD), drawn with the WebGL CAD renderer in the
+field camera with robot yaw and mechanism poses. It is not a flat
+top-view image. In the overhead view, the robot uses a top view of the
+same model.
 
 Each HIVE shows two CELLS with gabled pentagon openings from the
 official BIOBUZZ field CAD: about 20 in wide, 14 in tall, and 11 in
@@ -190,12 +286,14 @@ hardware settings in the browser.
 
 ## Motors, mounting and wheel layouts
 
-Open **Device names, motor types & mounting** under **Hardware
-configuration**. The drive motor type and wheel layout controls update the
-summary line (`4× goBILDA 312 RPM · ~60 in/s drive · Mecanum X` by default).
-Valid settings are saved in browser local storage, so they survive a page
-reload; invalid values are not saved, and **Run autonomous** checks them
-before sending a run.
+Open **Motors, servos, names & directions** under **Driver Station
+config**. It is the robot configuration, like on the Driver Station: nine
+devices (seven motors and two servos), each with a name, and each motor
+with a type and each device with a direction. The drive motor type and
+wheel layout controls update the summary line (`4× goBILDA 312 RPM ·
+~60 in/s drive · Mecanum X` by default). Valid settings are saved in
+browser local storage, so they survive a page reload; invalid values are
+not saved, and **Run autonomous** checks them before sending a run.
 
 - **Device names:** Map each role to the name in your `hardwareMap` calls.
   Names must be 1–64 characters from letters, digits, spaces, `.`, `_` or `-`,
@@ -263,13 +361,13 @@ still work and keep the original defaults.
 
 ## Import your CAD
 
-The default preview and field marker use Main Robot, converted locally
-from the revised Onshape STEP export, `Main Robot (1).step`.
-The bundled GLB keeps 909,906 triangles (from the 2,734,907-triangle
-STEP export) across 15 named parts, so plate holes, wheels, rollers,
-and shooter details stay sharp. It measures about 18.9 × 17.8 × 14.8 in
-including the turret; the overhead envelope is 18.9 × 17.8 in.
-The outlined field rectangle shows the separate
+The default preview, overhead field marker and 3D field robot use Main
+Robot, converted locally from the revised Onshape STEP export,
+`Main Robot (1).step`. The bundled GLB keeps 909,906 triangles (from the
+2,734,907-triangle STEP export) across 15 named parts, so plate holes,
+wheels, rollers, and shooter details stay sharp. It measures about
+18.9 × 17.8 × 14.8 in including the turret; the overhead envelope is
+18.9 × 17.8 in. The outlined field rectangle shows the separate
 collision footprint configured for the run. The robot view animates
 each wheel from its own drive motor. The front roller and transfer
 rollers share the `intake` control. The flywheel follows `shooter`,
@@ -282,17 +380,69 @@ generic preview and field marker, and **Use Main Robot** brings the
 team model back.
 
 Export a GLB with embedded, uncompressed geometry, a named OBJ
-assembly, or an STL. GLB and OBJ keep named parts, which the simulator
-uses to suggest roles such as wheel, turret and Limelight. Review the
-assignments under **Assign moving parts**. A binary STL imports as one
-mesh. The preview uses approximate pivots based on part geometry.
-For GLB, the model assumes Y-up and converts to Z-up, which is also
-the import convention for OBJ and STL in this viewer.
+assembly, an STL, or a STEP, IGES or BREP exchange file. GLB, OBJ and
+STEP/IGES assemblies keep named parts where the file provides names,
+which the simulator uses to suggest motors and servos. A binary STL
+imports as one mesh. The preview uses approximate pivots based on part
+geometry.
 
-Imported CAD drives the robot preview. Set the measured footprint in
-**Hardware configuration** for field collision checks. Mass, turret
-joint geometry and actuator wiring are supplied by the generic
-simulation assumptions.
+Imported CAD can do the same jobs as Main Robot: it appears in the
+preview, the 3D field and the overhead field, and its parts move with the
+simulated motors and servos. Use **Motors & servos** under **Robot
+model** to select the parts and set the config like on the Driver Station:
+
+- **Select the motors and servos:** each CAD part has a role list with
+  **Drive motors**, **Mechanism motors**, **Servos** and **Other**
+  groups. The labels show the Driver Station config that drives the
+  part, for example `Front left drive — frontLeftMotor (goBILDA 312 RPM,
+  reversed)` or `Hood servo — shooterSize (servo, reversed)`. Assign two
+  or more parts to the same device when a mechanism uses several meshes
+  (for example two intake rollers). Parts assigned to the **Shooter
+  motor** or **Hood servo** follow the part assigned to the **Turret
+  motor** around the turret pivot, as on the real robot. Each moving
+  part turns about its mechanism axis: lateral for wheels, rollers,
+  flywheel, hood and feed blocker; vertical for the turret. **All wheels
+  (shared)** spins all wheel parts together, **Limelight** marks the
+  camera, and **Fixed** keeps a part still.
+- **Driver Station config:** the **Driver Station config** panel sets
+  each device name, motor type (preset or custom RPM and encoder ticks)
+  and direction, like on the Driver Station. The same settings drive the
+  OpMode and the imported CAD. Each device row lists the CAD part or
+  parts assigned to it. The link in **Motors & servos** opens the panel.
+- **Saved assignments:** part assignments and the unit choice are saved
+  in this browser for each CAD file name, so importing the same file
+  again restores them. **Auto-assign parts** resets the part roles to the
+  name-based guesses.
+- **Model units:** imported STEP, IGES and BREP files are converted to
+  millimeters, and GLB files use meters. For OBJ and STL files the
+  simulator picks the unit (m, cm, mm or in) that gives a robot-scale
+  size. Choose another unit under **Model units** if the detected size
+  is wrong. The CAD envelope in inches is shown above it.
+- **Automatic guesses:** names such as `Front Left Wheel` or
+  `FrontLeftWheel`, `Intake Roller`, `Shooter Flywheel`, `Shooter Hood`,
+  `Turret Stage`, `Feed Blocker` and `Limelight` get the matching role.
+  Parts named as mounts, housings, brackets, plates, rails, panels,
+  covers or bases stay **Fixed**, like other unmatched parts. Review the
+  assignments after import. A file with one mesh can follow only one
+  motor, servo or role.
+
+STEP (`.step`, `.stp`), IGES (`.iges`, `.igs`) and BREP (`.brep`) files
+are converted in the browser with
+[occt-import-js](https://github.com/kovacsv/occt-import-js) 0.0.23
+(Open CASCADE, LGPL-2.1; license files in `vendor/occt-import-js/`).
+No server is involved and the CAD file does not leave the computer.
+The first exchange import loads the 7.6 MB WebAssembly module, which
+the browser caches for later imports. Large STEP assemblies can pause
+the page while OCCT tessellates them. For GLB, the model assumes Y-up
+and converts to Z-up; OBJ, STL and exchange files (STEP, IGES, BREP)
+are treated as Z-up in this viewer.
+
+Imported CAD drives the robot preview, the 3D field robot and the
+overhead marker. Set the measured footprint in **Driver Station config**
+for field collision checks. Mass, turret joint geometry, camera, actuator
+wiring and physics are supplied by the generic simulation assumptions,
+so an imported CAD file changes the visual robot and its part motion, not
+the simulated robot model.
 
 ## What the run models
 
@@ -508,6 +658,43 @@ project clone instead of the bundled TeamCode, add
 behind a preview proxy, add `--allowed-host` for the VM address and
 `--allowed-origin` for the preview page URL.
 
+Static preview: the Freebuff site **BIOBUZZ Simulator** (site ID in
+`biobuzz-site-id.txt` in the chat workspace) has its preview environment
+deployed from `biobuzz-simulator/deploy.json` at
+<https://biobuzz-simulator-5afgfg-preview.freebuff.site/>. Production is
+not published.
+
+Rechecked on December 19, 2026 after the static-site changes:
+`/api/session` still reports the 13 OpModes, `/browser-runner.js` and
+`/vendor/occt/*` return 200, the default browser run on `serve.py` ended
+REPLAY READY with score 10, and `cube.step` imported as 1 part and
+12 triangles.
+
+Rechecked on December 20, 2026 after the imported-CAD config changes:
+the static preview deploy (`v_0c9f02ca488b`) loads Main Robot, imports a
+14-part named OBJ test model as 10 parts on motors/servos, restores its
+part assignments after a page reload and re-import, updates the part
+labels after Driver Station config edits, and shows the imported CAD in
+the preview, the overhead field and the 3D field. The default
+`PedroPollenShootAndPark` run on the static preview ended REPLAY READY in
+38 s with score 10 and 557 frames; the robot preview canvas changed across
+AUTO frames and the 3D field showed the imported CAD at its
+16.0 × 18.0 × 10.5 in size.
+
+Rechecked on December 20, 2026 after the imported-CAD motion fixes: the
+static preview deploy (`v_52adbfc3219f`) imports a 17-part camelCase OBJ
+test model (`FrontLeftWheel`, `IntakeRoller`, `TurretStage`, ...) as 11
+parts on motors/servos, keeps `ShooterMounting`, `FeedServoHousing` and
+`GearboxBase` fixed, imports `cube.step` as 0.4 × 0.4 × 0.4 in (auto:
+mm; 10.0 in when set to inches), and restores the part roles after a
+re-import. A draw test on the deployed `cad.js` shows that shooter and
+hood parts follow a turret part, that fixed parts do not follow, and that
+intake, shooter, hood, feeder and turret parts turn about the lateral or
+vertical axis. The default `PedroPollenShootAndPark` run on the static
+preview with the camelCase model ended REPLAY READY with score 10, AUTO
+0, TELEOP 10 and 557 frames; the 3D field canvas changed across AUTO
+frames 0, 2, 4 and 6 s.
+
 Checked here through the API and the preview page: `/api/session` reports
 `realtime: true` with the 13 bundled TeamCode OpModes. All 13 `@Autonomous`
 OpModes return HTTP 200 with 557 frames, including the Pinpoint odometry,
@@ -519,7 +706,7 @@ TeamCode source folder also works. Uploaded helpers shadow TeamCode files, and
 compile errors in the selected OpMode show a clean path. Motor types,
 orientations, wheel layouts and custom motors are checked before a run;
 `Hardware setup:` logs one line for non-default hardware. The preview page
-loads the Main Robot CAD, the hardware panel and the replay. A run whose page
+loads the Main Robot CAD, the Driver Station config panel and the replay. A run whose page
 session token is stale gets a 403 once, refreshes `/api/session` and retries
 automatically. A run without the session token returns HTTP 403, and
 `Host: evil.example` returns HTTP 403. The Android APK build was not tested

@@ -1,5 +1,6 @@
 import { loadCad, drawCad } from './cad.js';
 import { drawReplay3D, panReplay3D } from './replay3d.js';
+import { runInBrowser } from './browser-runner.js';
 
 const byId = (id) => document.getElementById(id);
 const field = byId('field');
@@ -46,13 +47,32 @@ const motorPresetById = new Map(motorPresets.map((preset) => [preset.id, preset]
 const DEFAULT_MOTOR_TYPE = 'gobilda312';
 const DRIVE_REFERENCE_RPM = 312.44;
 const HARDWARE_STORAGE_KEY = 'biobuzz.hardware.v1';
+const CAD_ROLES_STORAGE_KEY = 'biobuzz.cad-roles.v1';
+const CAD_UNITS = [
+  { id: 'auto', label: 'Auto-detect' },
+  { id: 'm', label: 'Meters (m)', meters: 1 },
+  { id: 'cm', label: 'Centimeters (cm)', meters: 0.01 },
+  { id: 'mm', label: 'Millimeters (mm)', meters: 0.001 },
+  { id: 'in', label: 'Inches (in)', meters: 0.0254 },
+];
+const CAD_UNIT_METERS = Object.fromEntries(CAD_UNITS.filter((unit) => unit.meters)
+  .map((unit) => [unit.id, unit]));
 const MOTOR_ROLE = [true, true, true, true, true, false, true, true, false];
 const layoutShort = { x: 'Mecanum X', o: 'Mecanum O', tank: 'Tank' };
+const deviceRoles = devices.map(([, key]) => key);
 const cadRoleLabels = {
-  chassis: 'Fixed', wheel: 'Wheel (shared)', frontLeft: 'Front left motor', frontRight: 'Front right motor',
-  backLeft: 'Back left motor', backRight: 'Back right motor', intake: 'Intake motor',
-  shooter: 'Shooter motor', turret: 'Turret', hood: 'Hood servo', feeder: 'Feed servo', vision: 'Limelight',
+  frontLeft: 'Front left drive', frontRight: 'Front right drive',
+  backLeft: 'Back left drive', backRight: 'Back right drive',
+  turret: 'Turret motor', intake: 'Intake motor', shooter: 'Shooter motor',
+  hood: 'Hood servo', feeder: 'Feed servo',
+  wheel: 'All wheels (shared)', vision: 'Limelight', chassis: 'Fixed',
 };
+const roleGroups = [
+  ['Drive motors', ['frontLeft', 'frontRight', 'backLeft', 'backRight']],
+  ['Mechanism motors', ['turret', 'intake', 'shooter']],
+  ['Servos', ['hood', 'feeder']],
+  ['Other', ['wheel', 'vision', 'chassis']],
+];
 const cadRolePatterns = [
   ['frontLeft', /^front left wheel$/], ['frontRight', /^front right wheel$/],
   ['backLeft', /^back left wheel$/], ['backRight', /^back right wheel$/],
@@ -60,9 +80,21 @@ const cadRolePatterns = [
   ['turret', /^turret stage\b/], ['hood', /^shooter hood\b/], ['feeder', /^feed blocker\b/],
   ['vision', /^limelight\b/],
 ];
+// Keyword guesses for an imported CAD file. Hood is checked before shooter so
+// "Shooter Hood" goes to the hood servo, and "Front Left Wheel" gets its own
+// drive motor before the generic wheel rule matches.
 const importedRolePatterns = [
-  ['wheel', /wheel|mecanum/], ['intake', /intake|roller/], ['turret', /turret|shooter/],
-  ['hood', /hood/], ['vision', /limelight|camera/],
+  ['frontLeft', /(?<![a-z])(?:front[\s_-]*left|left[\s_-]*front|fl[\s_-]*(?:wheel|drive|motor))(?![a-z])/],
+  ['frontRight', /(?<![a-z])(?:front[\s_-]*right|right[\s_-]*front|fr[\s_-]*(?:wheel|drive|motor))(?![a-z])/],
+  ['backLeft', /(?<![a-z])(?:(?:back|rear)[\s_-]*left|left[\s_-]*(?:back|rear)|bl[\s_-]*(?:wheel|drive|motor))(?![a-z])/],
+  ['backRight', /(?<![a-z])(?:(?:back|rear)[\s_-]*right|right[\s_-]*(?:back|rear)|br[\s_-]*(?:wheel|drive|motor))(?![a-z])/],
+  ['hood', /(?<![a-z])hood(?![a-z])/],
+  ['feeder', /(?<![a-z])(?:feed[\s_-]*blocker|blocker|feeder|feed[\s_-]*gate)(?![a-z])/],
+  ['vision', /(?<![a-z])(?:limelight|camera|vision)(?![a-z])/],
+  ['turret', /(?<![a-z])turret(?![a-z])/],
+  ['intake', /(?<![a-z])(?:intake|roller|transfer)(?![a-z])/],
+  ['shooter', /(?<![a-z])(?:shooter|flywheel|launcher)(?![a-z])/],
+  ['wheel', /(?<![a-z])(?:wheel|wheels|mecanum)(?![a-z])/],
 ];
 const names = [];
 const orientations = [];
@@ -70,6 +102,8 @@ const typeSelects = devices.map(() => null);
 const customRpmInputs = devices.map(() => null);
 const customTicksInputs = devices.map(() => null);
 const customBoxes = devices.map(() => null);
+const deviceCad = devices.map(() => null);
+const partSelects = [];
 let hardwareLocked = false;
 const mirror = ([x, y]) => [size - x, size - y];
 const blueLoading = [132, 25, 12, 23];
@@ -89,7 +123,8 @@ let playbackStartedAt = 0;
 let cadModel;
 let mapping = Object.create(null);
 let modelRequest = 0;
-let mainRobotTop;
+let robotTop;
+let cadUnits = 'auto';
 let modelPreviewKey = '';
 let modelPreviewModel = null;
 let fieldView = '3d';
@@ -269,6 +304,10 @@ function buildHardwareRows() {
       customBoxes[index] = custom;
       row.append(custom);
     }
+    const cadHolder = element('div', { className: 'device-cad' });
+    cadHolder.hidden = true;
+    deviceCad[index] = cadHolder;
+    row.append(cadHolder);
     updateTypeTitle(index);
     group.append(row);
   }
@@ -282,6 +321,12 @@ function buildDriveTypeSelect() {
   mixed.disabled = true;
   select.append(mixed);
   select.value = DEFAULT_MOTOR_TYPE;
+}
+
+function buildUnitSelect() {
+  const select = byId('cad-units');
+  select.replaceChildren();
+  for (const unit of CAD_UNITS) select.add(new Option(unit.label, unit.id));
 }
 
 function formatMotorNumber(value) {
@@ -349,6 +394,187 @@ function motorInfoFor(index) {
   return motorPresetById.get(select.value) ?? null;
 }
 
+function roleOptionText(role) {
+  const base = cadRoleLabels[role] ?? role;
+  const index = deviceRoles.indexOf(role);
+  if (index < 0) return base;
+  const name = names[index]?.value.trim() || genericNames[index];
+  const direction = orientations[index]?.value === '-' ? 'reversed' : 'normal';
+  if (devices[index][2] === 'servo') return base + ' — ' + name + ' (servo, ' + direction + ')';
+  const info = motorInfoFor(index);
+  let motor = 'motor';
+  if (info?.id === 'custom') {
+    motor = Number.isFinite(info.rpm)
+      ? 'custom ' + formatMotorNumber(info.rpm) + ' RPM' + (Number.isFinite(info.ticks)
+        ? ', ' + formatMotorNumber(info.ticks) + ' ticks/rev' : '')
+      : 'custom motor';
+  } else if (info) {
+    motor = info.short;
+  }
+  return base + ' — ' + name + ' (' + motor + ', ' + direction + ')';
+}
+
+function buildPartOptions(select) {
+  select.replaceChildren();
+  for (const [groupLabel, roles] of roleGroups) {
+    const group = element('optgroup', { label: groupLabel });
+    for (const role of roles) {
+      const text = roleOptionText(role);
+      const option = new Option(text, role);
+      option.title = text;
+      group.append(option);
+    }
+    select.append(group);
+  }
+}
+
+function refreshPartOptions() {
+  for (const entry of partSelects) {
+    const current = mapping[entry.id] ?? 'chassis';
+    for (const option of entry.select.options) {
+      const text = roleOptionText(option.value);
+      option.textContent = text;
+      option.title = text;
+    }
+    entry.select.value = current;
+    entry.select.title = roleOptionText(current);
+  }
+}
+
+function summarizeParts(list) {
+  return list.length <= 2 ? list.join(', ') : list.slice(0, 2).join(', ') + ' +' + (list.length - 2);
+}
+
+function syncDeviceParts() {
+  let assigned = 0;
+  if (cadModel) {
+    for (const part of cadModel.parts) {
+      if (deviceRoles.includes(mapping[part.id])) assigned++;
+    }
+  }
+  for (const [index, holder] of deviceCad.entries()) {
+    if (!holder) continue;
+    if (!cadModel) {
+      holder.hidden = true;
+      holder.textContent = '';
+      holder.removeAttribute('title');
+      continue;
+    }
+    const role = deviceRoles[index];
+    const parts = cadModel.parts.filter((part) => mapping[part.id] === role).map((part) => part.name);
+    holder.hidden = false;
+    holder.classList.toggle('empty', parts.length === 0);
+    holder.textContent = parts.length
+      ? (parts.length === 1 ? 'CAD part: ' : 'CAD parts: ') + summarizeParts(parts)
+      : 'CAD part: none selected';
+    holder.title = parts.length ? parts.join(', ')
+      : 'Select a CAD part for this device under Motors & servos in Robot model.';
+  }
+  const meta = byId('mapping-meta');
+  if (meta) meta.textContent = cadModel
+    ? assigned + ' part' + (assigned === 1 ? '' : 's') + ' on motors/servos' : '';
+}
+
+function partKey(part) {
+  return part.id + '|' + part.name;
+}
+
+function loadSavedRoles(modelName) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CAD_ROLES_STORAGE_KEY) || 'null');
+    const saved = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed[modelName] : null;
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistCadRoles() {
+  if (!cadModel || cadModel.parts.length > 300) return;
+  try {
+    let store = {};
+    try {
+      const parsed = JSON.parse(localStorage.getItem(CAD_ROLES_STORAGE_KEY) || 'null');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) store = parsed;
+    } catch { /* Replace invalid saved data. */ }
+    delete store[cadModel.name];
+    store[cadModel.name] = { $units: cadUnits, ...Object.fromEntries(
+      cadModel.parts.map((part) => [partKey(part), mapping[part.id] ?? 'chassis'])) };
+    const keys = Object.keys(store);
+    for (let index = 0; index < keys.length - 12; index++) delete store[keys[index]];
+    localStorage.setItem(CAD_ROLES_STORAGE_KEY, JSON.stringify(store));
+  } catch { /* Storage can be disabled. */ }
+}
+
+// Split camelCase and separators so "FrontLeftWheel" and "front_left_wheel"
+// match the same keyword guesses as "Front Left Wheel".
+function normalizePartName(name) {
+  return String(name)
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[\s_.-]+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+const staticPartPattern =
+  /(?<![a-z])(?:mount|mounting|housing|bracket|support|frame|chassis|plate|rail|panel|cover|base|structure)(?![a-z])/;
+
+function defaultPartRole(part, builtIn) {
+  const lower = part.name.toLowerCase();
+  const exactRole = cadRolePatterns.find(([, pattern]) => pattern.test(lower))?.[0];
+  if (builtIn) return exactRole ?? 'chassis';
+  const name = normalizePartName(part.name);
+  const importedRole = staticPartPattern.test(name) ? undefined
+    : importedRolePatterns.find(([, pattern]) => pattern.test(name))?.[0];
+  return exactRole ?? importedRole ?? 'chassis';
+}
+
+function detectCadUnit(model) {
+  const extension = String(model.name || '').split('.').pop().toLowerCase();
+  if (extension === 'glb') return 'm';
+  // OCCT converts STEP, IGES and BREP geometry to millimeters.
+  if (['step', 'stp', 'iges', 'igs', 'brep'].includes(extension)) return 'mm';
+  // OBJ and STL keep their file units; choose the unit closest to a typical
+  // 18 in robot.
+  const span = Math.max(...model.rawDimensions);
+  let best = 'm';
+  let bestScore = Infinity;
+  for (const unit of CAD_UNITS) {
+    if (!unit.meters) continue;
+    const inches = span * unit.meters / metersPerInch;
+    if (!(inches > 0)) continue;
+    const score = Math.abs(Math.log(inches / 18));
+    if (score < bestScore) {
+      bestScore = score;
+      best = unit.id;
+    }
+  }
+  return best;
+}
+
+function applyCadUnits(model, choice) {
+  if (!model.rawDimensions) model.rawDimensions = model.dimensions.slice();
+  const resolved = choice === 'auto' ? detectCadUnit(model) : choice;
+  const unit = CAD_UNIT_METERS[resolved] ?? CAD_UNIT_METERS.m;
+  model.dimensions = model.rawDimensions.map((value) => value * unit.meters);
+  model.unit = { id: resolved, auto: choice === 'auto' };
+}
+
+function updateCadInfo() {
+  if (!cadModel) return;
+  const [length, width, height] = cadModel.dimensions.map((meters) => (meters / metersPerInch).toFixed(1));
+  const envelope = 'CAD envelope ' + length + ' × ' + width + ' × ' + height + ' in';
+  const unit = cadModel.unit ? ' (' + (cadModel.unit.auto ? 'auto: ' : '') + cadModel.unit.id + ')' : '';
+  if (cadModel.builtIn) {
+    byId('cad-info').textContent = envelope + '. Collision footprint is set in Driver Station config.';
+  } else {
+    byId('cad-info').textContent = cadModel.parts.length + ' part(s) · ' +
+      cadModel.triangleCount.toLocaleString() + ' triangles · ' + envelope + unit +
+      '. Collision footprint is set in Driver Station config.';
+  }
+}
+
 function syncDriveBulk() {
   const values = [0, 1, 2, 3].map((index) => motorTypeValue(index));
   const select = byId('drive-motor-type');
@@ -380,6 +606,8 @@ function updateHardwareSummary() {
   const speed = 60 * average / DRIVE_REFERENCE_RPM;
   byId('hardware-summary').textContent = driveLabel + ' · ' +
     (Number.isFinite(speed) ? '~' + Math.round(speed) + ' in/s drive' : 'speed —') + ' · ' + layout;
+  refreshPartOptions();
+  syncDeviceParts();
 }
 
 function getHardwareState() {
@@ -618,6 +846,7 @@ function validateHardwareBeforeRun() {
 
 buildHardwareRows();
 buildDriveTypeSelect();
+buildUnitSelect();
 
 byId('drive-motor-type').addEventListener('change', (event) => {
   applyBulkDriveType(event.target.value);
@@ -663,6 +892,7 @@ byId('device-names').addEventListener('change', (event) => {
   } else if (!target.classList.contains('orientation')) {
     return;
   }
+  updateHardwareSummary();
   persistHardware();
   clearReplay(Boolean(replay));
 });
@@ -670,6 +900,7 @@ byId('device-names').addEventListener('input', (event) => {
   const target = event.target;
   if (target.classList.contains('device-name')) {
     target.setCustomValidity('');
+    updateHardwareSummary();
   } else if (target.classList.contains('custom-rpm') || target.classList.contains('custom-ticks')) {
     target.setCustomValidity('');
     const index = Number(target.closest('.device-row')?.dataset.role);
@@ -763,7 +994,7 @@ function updateOpModes() {
   }
   opmode.disabled = classes.length === 0;
   byId('use-team').hidden = !files.length;
-  byId('refresh-team').hidden = Boolean(files.length);
+  byId('refresh-team').hidden = Boolean(files.length) || Boolean(session?.static);
   if (opmode.value !== configuredOpMode) {
     const setup = byId('opmode-setup');
     if (!files.length && !hardwareLocked) applyTeamHardware();
@@ -794,13 +1025,22 @@ function updateOpModes() {
 
 async function loadSession() {
   try {
-    const response = await fetch('/api/session');
-    if (!response.ok) throw new Error('The local server did not provide a session.');
+    let response;
+    if (window.BIOBUZZ_STATIC) {
+      response = await fetch('/session.json', { cache: 'no-store' });
+      if (!response.ok) throw new Error('The static simulator session file is unavailable.');
+    } else {
+      response = await fetch('/api/session', { cache: 'no-store' });
+      if (!response.ok) {
+        response = await fetch('/session.json', { cache: 'no-store' });
+        if (!response.ok) throw new Error('The local server did not provide a session.');
+      }
+    }
     session = await response.json();
     updateOpModes();
     draw();
   } catch (error) {
-    showStatus('SERVER UNAVAILABLE', true);
+    showStatus(window.BIOBUZZ_STATIC ? 'SESSION UNAVAILABLE' : 'SERVER UNAVAILABLE', true);
     byId('log').textContent = error.message;
   }
 }
@@ -910,27 +1150,38 @@ run.addEventListener('click', async () => {
   clearReplay();
   submitted = true;
   updateOpModes();
-  showStatus('COMPILING & RUNNING');
-  byId('log').textContent = session.realtime
-    ? 'Running Java. Pedro and Ivy use real-time timers, so this can take about 30 seconds.'
-    : 'Running Java…';
+  const staticRun = Boolean(session.static);
+  showStatus(staticRun ? 'LOADING JAVA' : 'COMPILING & RUNNING');
+  byId('log').textContent = staticRun
+    ? 'Compiling and running Java in your browser. The first run downloads the Java runtime. Pedro and Ivy use real-time timers, so this can take a while.'
+    : session.realtime
+      ? 'Running Java. Pedro and Ivy use real-time timers, so this can take about 30 seconds.'
+      : 'Running Java…';
   try {
-    // A server restart makes the page's old session token stale. Refresh it once.
-    const send = () => fetch('/api/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Simulator-Session': session.token },
-      body: JSON.stringify({ className: opmode.value, settings, files }),
-    });
-    let response = await send();
-    if (response.status === 403) {
-      const refreshed = await fetch('/api/session');
-      if (refreshed.ok) {
-        session = await refreshed.json();
-        response = await send();
+    let data;
+    if (staticRun) {
+      data = await runInBrowser(
+        { className: opmode.value, settings, files },
+        { expectedStart: currentStart(), onStage: (stage) => showStatus(stage) },
+      );
+    } else {
+      // A server restart makes the page's old session token stale. Refresh it once.
+      const send = () => fetch('/api/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Simulator-Session': session.token },
+        body: JSON.stringify({ className: opmode.value, settings, files }),
+      });
+      let response = await send();
+      if (response.status === 403) {
+        const refreshed = await fetch('/api/session');
+        if (refreshed.ok) {
+          session = await refreshed.json();
+          response = await send();
+        }
       }
+      data = await response.json();
+      if (!response.ok) throw new Error(data.error);
     }
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error);
     replay = data;
     runSettings = settings;
     timeline.max = data.frames.length - 1;
@@ -1025,39 +1276,53 @@ byId('speed').addEventListener('change', () => {
 
 function showCad(model, builtIn = false) {
   cadModel = model;
+  cadModel.builtIn = builtIn;
   mapping = Object.create(null);
-  mainRobotTop = undefined;
+  partSelects.length = 0;
+  const saved = loadSavedRoles(cadModel.name);
+  const savedUnits = saved && typeof saved.$units === 'string' ? saved.$units : '';
+  cadUnits = builtIn ? 'm'
+    : (savedUnits === 'auto' || Object.hasOwn(CAD_UNIT_METERS, savedUnits) ? savedUnits : 'auto');
+  applyCadUnits(cadModel, cadUnits);
+  byId('cad-units').value = builtIn ? 'm' : cadUnits;
+  byId('units-row').hidden = builtIn;
   byId('model-name').textContent = builtIn ? 'Main Robot' : cadModel.name;
-  if (builtIn) {
-    const [length, width, height] = model.dimensions.map((meters) => (meters / metersPerInch).toFixed(1));
-    byId('cad-info').textContent = 'CAD envelope ' + length + ' × ' + width + ' × ' + height +
-      ' in. Collision footprint is set in Hardware configuration.';
-  } else {
-    byId('cad-info').textContent = cadModel.parts.length + ' part(s) · ' +
-      cadModel.triangleCount.toLocaleString() + ' triangles';
-  }
+  updateCadInfo();
+  robotTop = renderRobotTop(model);
   const partList = byId('parts');
   partList.replaceChildren();
   for (const part of cadModel.parts) {
-    const name = part.name.toLowerCase();
-    const exactRole = cadRolePatterns.find(([, pattern]) => pattern.test(name))?.[0];
-    const importedRole = builtIn ? undefined : importedRolePatterns.find(([, pattern]) => pattern.test(name))?.[0];
-    mapping[part.id] = exactRole ?? importedRole ?? 'chassis';
-    const label = element('label', { className: 'part', textContent: part.name });
+    const savedRole = saved && typeof saved[partKey(part)] === 'string' &&
+      Object.hasOwn(cadRoleLabels, saved[partKey(part)]) ? saved[partKey(part)] : undefined;
+    mapping[part.id] = savedRole ?? defaultPartRole(part, builtIn);
+    const label = element('label', { className: 'part' });
+    const name = element('span', { className: 'part-name', textContent: part.name, title: part.name });
     const select = element('select');
-    for (const [key, title] of Object.entries(cadRoleLabels)) select.add(new Option(title, key));
+    select.setAttribute('aria-label', part.name + ' role');
+    buildPartOptions(select);
     select.value = mapping[part.id];
     select.addEventListener('change', () => {
       mapping[part.id] = select.value;
+      select.title = roleOptionText(select.value);
+      persistCadRoles();
+      syncDeviceParts();
       draw();
     });
-    label.append(select);
+    partSelects.push({ id: part.id, select });
+    label.append(name, select);
     partList.append(label);
   }
+  const note = byId('mapping-note');
+  note.hidden = cadModel.parts.length > 1;
+  note.textContent = cadModel.parts.length > 1 ? '' :
+    'This file has one CAD part, so the whole model can follow one motor, servo or role. ' +
+    'Import an assembly with named parts to select individual mechanisms.';
+  refreshPartOptions();
   byId('mapping').hidden = false;
+  byId('mapping').open = !builtIn;
   byId('generic').hidden = false;
   byId('default-robot').hidden = builtIn;
-  if (builtIn) mainRobotTop = renderRobotTop(model);
+  syncDeviceParts();
   draw();
 }
 
@@ -1097,6 +1362,30 @@ async function showMainRobot() {
 
 byId('default-robot').addEventListener('click', showMainRobot);
 
+byId('open-config').addEventListener('click', () => {
+  byId('hardware').open = true;
+  byId('hardware-title').scrollIntoView({ block: 'start', behavior: 'smooth' });
+});
+
+byId('auto-assign').addEventListener('click', () => {
+  if (!cadModel) return;
+  for (const part of cadModel.parts) mapping[part.id] = defaultPartRole(part, Boolean(cadModel.builtIn));
+  refreshPartOptions();
+  syncDeviceParts();
+  persistCadRoles();
+  draw();
+});
+
+byId('cad-units').addEventListener('change', (event) => {
+  if (!cadModel) return;
+  cadUnits = event.target.value;
+  applyCadUnits(cadModel, cadUnits);
+  persistCadRoles();
+  updateCadInfo();
+  robotTop = renderRobotTop(cadModel);
+  draw();
+});
+
 byId('cad').addEventListener('change', async ({ target }) => {
   const [file] = target.files;
   target.value = '';
@@ -1114,12 +1403,15 @@ byId('cad').addEventListener('change', async ({ target }) => {
 byId('generic').addEventListener('click', () => {
   modelRequest++;
   cadModel = null;
-  mainRobotTop = undefined;
+  robotTop = undefined;
+  partSelects.length = 0;
   byId('generic').hidden = true;
   byId('default-robot').hidden = false;
   byId('mapping').hidden = true;
+  byId('units-row').hidden = true;
   byId('model-name').textContent = 'Generic mecanum';
-  byId('cad-info').textContent = 'STL, OBJ or GLB · Import an exported mesh.';
+  byId('cad-info').textContent = 'STL, OBJ, GLB, STEP, IGES or BREP · Import an exported mesh.';
+  syncDeviceParts();
   draw();
 });
 byId('orbit').addEventListener('input', draw);
@@ -1341,8 +1633,8 @@ function drawField(frame, settings) {
   ctx.fillStyle = viewColor;
   ctx.fill();
   bounds(ctx, -length / 2, -width / 2, length, width, '#17251d', '#dce9cd');
-  if (mainRobotTop) {
-    const { canvas, width: imageWidth, height: imageHeight, lengthInches, widthInches } = mainRobotTop;
+  if (robotTop) {
+    const { canvas, width: imageWidth, height: imageHeight, lengthInches, widthInches } = robotTop;
     ctx.drawImage(canvas, (canvas.width - imageWidth) / 2, (canvas.height - imageHeight) / 2,
       imageWidth, imageHeight, -lengthInches / 2, -widthInches / 2, lengthInches, widthInches);
     ctx.strokeStyle = '#dce9cd';
@@ -1451,9 +1743,9 @@ function draw() {
     drawReplay3D(field3d, {
       frame, replay, settings, view: view3d,
       opening: replay?.opening,
-      robotHeight: mainRobotTop?.heightInches ?? 10,
+      robotHeight: robotTop?.heightInches ?? 10,
       robot: cadModel ? {
-        model: cadModel, mapping, sourceColors: Boolean(mainRobotTop),
+        model: cadModel, mapping, sourceColors: Boolean(cadModel.builtIn),
       } : null,
     });
   } else {
@@ -1464,7 +1756,7 @@ function draw() {
   const orbit = radians(Number(byId('orbit').value));
   const wheelAngles = frame.wheelAngles ?? Array(4).fill(frame.wheelAngle);
   const previewKey = [
-    orbit, Boolean(mainRobotTop),
+    orbit, Boolean(cadModel?.builtIn),
     cadModel ? cadModel.parts.map((part) => mapping[part.id] ?? '').join(',') : '',
     frame.wheelAngle, ...wheelAngles, frame.intakeAngle, frame.shooterAngle,
     frame.shooter > .32 ? 1 : 0, frame.feederOpen ? 1 : 0, frame.turret, frame.hood >= .5 ? 1 : 0,
@@ -1476,7 +1768,7 @@ function draw() {
     if (cadModel) {
       const [frontLeft, frontRight, backLeft, backRight] = wheelAngles;
       drawCad(modelCtx, cadModel, {
-        yaw: orbit, mapping, sourceColors: Boolean(mainRobotTop), positions: {
+        yaw: orbit, mapping, sourceColors: Boolean(cadModel.builtIn), positions: {
           wheel: frame.wheelAngle, frontLeft, frontRight, backLeft, backRight, intake: frame.intakeAngle,
           shooter: frame.shooterAngle, feeder: frame.feederOpen ? .62 : 0,
           turret: frame.turret, hood: frame.hood >= .5 ? .45 : 0,

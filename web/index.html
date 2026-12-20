@@ -48,7 +48,7 @@
           <label for="opmode">Autonomous OpMode</label>
           <select id="opmode" disabled><option value="">Looking for TeamCode…</option></select>
           <div class="file-row"><label class="file-button" for="code">Import Java</label><input id="code" type="file" accept=".java" multiple><button id="use-team" hidden>Use TeamCode</button><button id="refresh-team">Refresh TeamCode</button></div>
-          <p class="hint" id="code-hint">Select an @Autonomous class from TeamCode, or import Java sources and helpers you trust. They run on this computer.</p>
+          <p class="hint" id="code-hint">Select an @Autonomous class from TeamCode, or import Java sources and helpers you trust. They run on this computer, or in your browser on the hosted site.</p>
           <div class="setup-grid">
             <label>Alliance<select id="alliance"><option value="red">Red</option><option value="blue">Blue</option></select></label>
             <label>Start preset<select id="preset"><option value="opmode" id="preset-opmode" hidden>OpMode start</option><option value="side">Side wall</option><option value="end">End wall</option><option value="custom">Custom</option></select></label>
@@ -64,13 +64,13 @@
       </section>
       <section class="panel hardware-panel" aria-labelledby="hardware-title">
         <div class="panel-head">
-          <div><h2 id="hardware-title">Hardware configuration</h2><div class="muted" id="hardware-summary">4× goBILDA 312 RPM · ~60 in/s drive · Mecanum X</div></div>
+          <div><h2 id="hardware-title">Driver Station config</h2><div class="muted" id="hardware-summary">4× goBILDA 312 RPM · ~60 in/s drive · Mecanum X</div></div>
           <button type="button" id="team-defaults" class="small" title="Use this team's device names, motor types and mounting directions">Team defaults</button>
         </div>
         <details id="hardware" class="hardware-details">
-          <summary><span>Device names, motor types &amp; mounting</span><span class="chev" aria-hidden="true">▾</span></summary>
+          <summary><span>Motors, servos, names &amp; directions</span><span class="chev" aria-hidden="true">▾</span></summary>
           <div class="panel-body hardware-body">
-            <p class="hint">Match these names to your <code>hardwareMap</code> calls. Motor type sets speed and encoder ticks. Choose <strong>Reversed</strong> if the OpMode reverses that motor with <code>setDirection</code>, so forward commands still drive forward.</p>
+            <p class="hint">This is the robot configuration, like on the Driver Station. Match these names to your <code>hardwareMap</code> calls. Motor type sets speed and encoder ticks. Choose <strong>Reversed</strong> if the OpMode reverses that motor with <code>setDirection</code>, so forward commands still drive forward.</p>
             <div class="hardware-selects">
               <label for="drive-motor-type">Drive motor type<select id="drive-motor-type"></select></label>
               <label for="wheel-layout">Drive wheel layout<select id="wheel-layout"><option value="x">Mecanum X (standard)</option><option value="o">Mecanum O (strafe flipped)</option><option value="tank">Tank / no strafing</option></select></label>
@@ -92,14 +92,20 @@
         </details>
       </section>
       <section class="panel robot-panel" aria-labelledby="robot-title">
-        <div class="panel-head"><div><h2 id="robot-title">Robot model</h2><div class="muted" id="model-name">Generic mecanum</div></div><label class="file-button" for="cad">Import CAD</label><input id="cad" type="file" accept=".stl,.obj,.glb"></div>
+        <div class="panel-head"><div><h2 id="robot-title">Robot model</h2><div class="muted" id="model-name">Generic mecanum</div></div><label class="file-button" for="cad">Import CAD</label><input id="cad" type="file" accept=".stl,.obj,.glb,.step,.stp,.iges,.igs,.brep"></div>
         <div class="robot-stage"><canvas id="robot" width="640" height="355" aria-label="Robot model and mechanism motion"></canvas></div>
         <div class="panel-body model-controls">
           <label for="orbit">Rotate model <input id="orbit" type="range" min="-180" max="180" value="25"></label>
-          <div id="cad-info" class="hint" role="status">STL, OBJ or GLB · Import an exported mesh.</div>
-          <details id="mapping" hidden>
-            <summary>Assign moving parts</summary>
-            <div id="parts"></div>
+          <div id="cad-info" class="hint" role="status">STL, OBJ, GLB, STEP, IGES or BREP · Import an exported mesh.</div>
+          <div class="units-row" id="units-row" hidden><label for="cad-units">Model units<select id="cad-units"></select></label></div>
+          <details id="mapping" class="mapping-details" hidden>
+            <summary><span>Motors &amp; servos</span><span class="mapping-meta" id="mapping-meta"></span><span class="chev" aria-hidden="true">▾</span></summary>
+            <div class="mapping-body">
+              <p class="hint">Select the CAD part for each motor and servo. Names, types and directions come from the <button type="button" class="link-button" id="open-config">Driver Station config</button>.</p>
+              <div id="parts"></div>
+              <p class="hint" id="mapping-note" hidden></p>
+              <div class="file-row mapping-actions"><button type="button" id="auto-assign" class="small">Auto-assign parts</button></div>
+            </div>
           </details>
           <div class="file-row">
             <button id="default-robot" hidden>Use Main Robot</button>
@@ -129,5 +135,9 @@
     </section>
   </div>
 </main>
+<footer class="credit">
+  <span>Java code and CAD files stay on your computer. Built with <a href="https://cheerpj.com/" target="_blank" rel="noopener">CheerpJ</a>.</span>
+  <span>STEP, IGES and BREP import by <a href="https://github.com/kovacsv/occt-import-js" target="_blank" rel="noopener">occt-import-js</a> (Open CASCADE, LGPL-2.1).</span>
+</footer>
 </body>
 </html>
